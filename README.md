@@ -115,6 +115,15 @@ Google OAuth 验证时提交以下公开链接（无需登录即可访问）：
 
 两个页面复用 `src/styles.css` 与 `src/legal.css`，不加载游戏画布、Three.js 或云端 SDK，也不要求登录。对外链接使用无扩展名地址 `/privacy`、`/terms`；`vite.config.ts` 在开发与预览时重写，构建产物保留 `privacy.html`／`terms.html`，由 Cloudflare Pages 的 Pretty URLs 提供无扩展名访问。不要再添加 `/privacy → /privacy.html` 的 `_redirects` 规则：Pages 会把 `.html` 反向 308 回无扩展名地址，形成无限重定向。政策中的联系方式使用 GitHub Issues；页面内不硬编码部署域名，换自定义域名时只需按上面的步骤把新域名加入 Appwrite Platforms。
 
+### Google OAuth 品牌验证
+
+品牌验证会检查首页可访问、站点归属和隐私政策内容，按顺序处理：
+
+1. 首页：部署完成后再验证，确认 `https://<域名>/` 直接返回 200。首页已包含应用名称、简介、无脚本回退内容与隐私政策入口。
+2. 站点归属：Google Search Console → 添加资源 → URL 前缀 → 填写部署域名。选择 HTML 文件验证时，把下载的 `google*.html` 放到 `public/` 后重新部署；或选择 HTML 标记验证，把 `google-site-verification` meta 加到 `index.html`。验证通过后等待 24 小时再重试品牌验证。
+3. `pages.dev` 属于公共后缀，若 Search Console 拒绝验证该子域，请绑定自定义域名后验证自定义域名，并把新域名加入 Appwrite Platforms。
+4. 隐私政策：`/privacy` 必须无需登录直接访问，且说明数据收集范围、用途、共享、保留期限、删除方式和联系方式。页面已包含 Google 基本资料范围说明与 Google API Services User Data Policy 的 Limited Use 声明。
+
 `base` 保持 `/`，请部署在域名根路径。若主要用户在中国大陆，Google 登录与 Appwrite Cloud（FRA）可能访问不稳定，需要单独评估网络与合规方案。
 
 ## 构建与运行

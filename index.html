@@ -7,7 +7,9 @@
   <link rel="icon" href="/favicon.ico?v=10" sizes="16x16 32x32 48x48 64x64" />
   <link rel="icon" type="image/png" href="/favicon.png?v=10" sizes="256x256" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=10" />
-  <title>回声迷宫</title>
+  <meta name="description" content="回声迷宫 Echo Maze：免费的第一人称网页迷宫追逐游戏。用回声短暂照亮路线，同时暴露位置并引来怪物。" />
+  <meta name="application-name" content="Echo Maze" />
+  <title>回声迷宫 · Echo Maze</title>
 </head>
 <body>
   <canvas id="game-canvas" tabindex="0" aria-label="回声迷宫游戏画面，使用键盘和鼠标操作"></canvas>
@@ -16,7 +18,7 @@
   <div id="menu-screen" class="screen">
     <div class="screen-content">
       <h1 class="title">回声迷宫</h1>
-      <p class="subtitle">黑暗中寻路，回声照亮迷宫，也会引来怪物。</p>
+      <p class="subtitle">ECHO MAZE · 黑暗中寻路，回声照亮迷宫，也会引来怪物。</p>
       <div class="difficulty-grid" role="group" aria-label="选择游戏难度">
         <button class="btn-secondary" data-difficulty="tutorial">新手</button>
         <button class="btn-secondary" data-difficulty="easy">简单</button>
@@ -138,6 +140,7 @@
     </div>
   </div>
 
+  <noscript><div class="screen"><div class="screen-content"><h1 class="title">回声迷宫 · Echo Maze</h1><p class="subtitle">需要启用 JavaScript 才能游玩</p><p>回声迷宫是一款免费的第一人称网页迷宫追逐游戏。用回声短暂照亮路线，同时暴露位置并引来怪物。</p><nav class="legal-links" aria-label="隐私与条款"><a href="/privacy">隐私政策</a><span>·</span><a href="/terms">服务条款</a></nav></div></div></noscript>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
