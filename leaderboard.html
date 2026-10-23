@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="console-dark" class="standalone-page">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0A0A0B" />
+  <link rel="icon" href="/favicon.ico?v=10" sizes="16x16 32x32 48x48 64x64" />
+  <link rel="icon" type="image/png" href="/favicon.png?v=10" sizes="256x256" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=10" />
+  <title>回声迷宫 · 竞技榜</title>
+</head>
+<body class="competition-page">
+  <main class="competition-shell" id="leaderboard-content">
+    <nav class="competition-nav" aria-label="页面导航"><a class="btn-secondary" href="./">← 返回迷宫</a><span class="mono">ECHO MAZE / COMPETITION</span></nav>
+    <div class="competition-heading"><h1>回声迷宫 · 竞技榜</h1></div>
+    <p class="competition-intro">四种排名，记录每一次探索。用时与单关分数按难度独立排名。</p>
+    <div class="competition-tabs" role="tablist" aria-label="排行榜类型">
+      <button id="tab-medals" role="tab" aria-selected="true" aria-controls="leaderboard-panel" data-ranking="medals">勋章榜</button>
+      <button id="tab-time" role="tab" aria-selected="false" aria-controls="leaderboard-panel" tabindex="-1" data-ranking="time">用时榜</button>
+      <button id="tab-score" role="tab" aria-selected="false" aria-controls="leaderboard-panel" tabindex="-1" data-ranking="score">单关分数榜</button>
+      <button id="tab-total" role="tab" aria-selected="false" aria-controls="leaderboard-panel" tabindex="-1" data-ranking="total">总分榜</button>
+    </div>
+    <div class="competition-filters">
+      <label id="leaderboard-difficulty-field" hidden>挑战难度<select id="leaderboard-difficulty"><option value="tutorial">新手</option><option value="easy">简单</option><option value="normal">普通</option><option value="hard">困难</option></select></label>
+      <button id="leaderboard-refresh" class="btn-secondary">刷新竞技榜</button>
+      <span id="leaderboard-account" class="mono">未登录</span>
+      <button id="leaderboard-login" class="btn-secondary" type="button">使用 Google 登录</button>
+      <button id="leaderboard-logout" class="btn-secondary" type="button" hidden>退出登录</button>
+    </div>
+    <p id="ranking-rule" class="ranking-rule"></p>
+    <section id="leaderboard-panel" class="competition-panel" role="tabpanel" aria-labelledby="tab-medals" tabindex="0">
+      <div id="leaderboard-page-status" class="board-status mono" role="status" aria-live="polite">正在读取竞技榜…</div>
+      <div id="leaderboard-table"></div>
+    </section>
+    <section class="competition-personal" aria-labelledby="personal-title"><h2 id="personal-title">我的成绩</h2><div id="leaderboard-personal"></div></section>
+    <footer id="competition-footer" class="competition-footer">只统计有效通关成绩。同档重复通关取最好成绩，不重复累加。</footer>
+  </main>
+  <script type="module" src="/src/leaderboard-main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="console-dark" class="standalone-page">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0A0A0B" />
+  <link rel="icon" href="/favicon.ico?v=10" sizes="16x16 32x32 48x48 64x64" />
+  <link rel="icon" type="image/png" href="/favicon.png?v=10" sizes="256x256" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=10" />
+  <title>回声迷宫 · 管理后台</title>
+</head>
+<body class="admin-page competition-page">
+  <a class="skip-link" href="#admin-content">跳到管理内容</a>
+  <main class="admin-shell" id="admin-content">
+    <nav class="competition-nav" aria-label="页面导航"><a class="btn-secondary" href="./">← 返回迷宫</a><span class="mono">ECHO MAZE / ADMIN</span><a class="btn-secondary" href="./leaderboard.html">查看竞技榜</a></nav>
+    <header class="admin-heading"><div><p class="eyebrow mono">关卡 / 素材 / 通关记录</p><h1>迷宫管理台</h1><p>关卡与素材独立保存，成绩只可查看与删除。</p></div><div class="admin-identity"><span id="admin-account">正在验证登录身份…</span><span id="admin-version" class="mono">—</span><button id="admin-logout" class="btn-secondary" type="button" hidden>退出登录</button></div></header>
+    <p id="admin-status" class="admin-status" role="status" aria-live="polite">正在验证管理员权限…</p>
+    <section id="admin-denied" class="admin-card" hidden><h2>无管理权限</h2><p id="denied-message">只有管理员账号可以进入管理台。普通玩家无法保存参数或删除成绩。</p><button id="admin-login" class="btn-secondary" type="button">使用 Google 登录</button><a class="btn-secondary page-link" href="./">返回游戏</a><button id="retry-auth" class="btn-secondary">重新验证</button></section>
+    <div id="admin-workspace" hidden>
+      <div class="admin-tabs" role="tablist" aria-label="管理内容"><button id="tab-config" role="tab" aria-selected="true" aria-controls="config-panel" data-admin-tab="config">关卡参数</button><button id="tab-media" role="tab" aria-selected="false" aria-controls="media-panel" tabindex="-1" data-admin-tab="media">音乐与勋章</button><button id="tab-records" role="tab" aria-selected="false" aria-controls="records-panel" tabindex="-1" data-admin-tab="records">通关成绩</button></div>
+      <section id="config-panel" role="tabpanel" aria-labelledby="tab-config">
+        <div class="admin-toolbar"><label class="admin-select-label">选择关卡<select id="admin-difficulty"><option value="tutorial">新手</option><option value="easy">简单</option><option value="normal">普通</option><option value="hard">困难</option></select></label><p id="config-summary" class="mono"></p><button id="reload-settings" class="btn-secondary">重新读取配置</button></div>
+        <form id="config-form" novalidate>
+          <div class="admin-config-grid"><section class="admin-card"><h2>地图与怪物</h2><p class="admin-caption">地图尺寸与追逐行为影响关卡压力。</p><div id="world-fields" class="admin-fields"></div></section><section class="admin-card"><h2>道具生成</h2><p class="admin-caption">类型权重按总和归一化；概率不等于最终道具数量。</p><div id="item-fields" class="admin-fields"></div><p id="item-weight-summary" class="admin-caption mono"></p></section><section class="admin-card"><h2>回声感知</h2><p class="admin-caption">每次回声仍会暴露玩家位置。</p><div id="echo-fields" class="admin-fields"></div></section><section class="admin-card"><h2>勋章与计分</h2><p class="admin-caption">基础分 + 时间奖励 + 拾取奖励 − 回声扣分。</p><div id="score-fields" class="admin-fields"></div></section></div>
+          <p id="config-error" class="admin-error" role="alert" hidden></p>
+          <div class="admin-savebar"><p id="config-dirty" role="status">未修改配置</p><div class="admin-actions"><button id="reset-difficulty" type="button" class="btn-secondary">恢复本关默认值</button><button id="save-settings" type="submit" class="btn-primary" disabled>保存参数</button></div></div>
+          <p class="admin-caption">保存后从新一局开始使用新参数，进行中的对局不会被强行改动。保存会提升参数版本，旧参数成绩不参与当前排名，但不会自动删除。需删除时请前往「通关成绩」。</p>
+        </form>
+      </section>
+      <section id="media-panel" role="tabpanel" aria-labelledby="tab-media" hidden>
+        <div class="admin-toolbar"><h2>音乐与勋章</h2><p id="media-version" class="mono">素材 —</p><button id="reload-media" class="btn-secondary">重新读取配置</button></div>
+        <p class="admin-caption">直接填写HTTPS资源链接或本站素材路径。音频需可直接访问，跨域音频源需允许CORS；音效最长30秒、背景音乐最长300秒、单文件不超过20MB。加载失败时回退默认素材。</p>
+        <form id="media-form" novalidate>
+          <div class="admin-config-grid media-config-grid">
+            <section class="admin-card media-music-card"><h2>背景音乐</h2><p class="admin-caption">保留环境、追逐与低音三层。音量是原混音的比例，0%关闭该层。</p><div id="media-music-fields" class="media-fields"></div></section>
+            <section class="admin-card"><h2>游戏音效</h2><p class="admin-caption">回声使用上传的scanner.mp3；突脸保留现有音色作为默认。0%关闭对应音效。</p><div id="media-sfx-fields" class="media-fields"></div><div class="media-preview-bar"><p id="media-preview-status" role="status">未试听</p><button id="media-stop-preview" type="button" class="btn-secondary" disabled>停止试听</button></div></section>
+            <section class="admin-card media-medals-card"><h2>四档勋章图片</h2><p class="admin-caption">默认1.png–4.png依次对应新手、简单、普通、困难。首页、通关结算与竞技榜共用这组图片。</p><div id="media-medal-fields" class="media-medal-fields"></div></section>
+          </div>
+          <p id="media-error" class="admin-error" role="alert" hidden></p>
+          <div class="admin-savebar"><p id="media-dirty" role="status">未修改素材</p><div class="admin-actions"><button id="media-reset" type="button" class="btn-secondary">恢复全部默认素材</button><button id="save-media" type="submit" class="btn-primary" disabled>保存素材</button></div></div>
+          <p class="admin-caption">素材独立保存，不改变关卡参数、分数、成绩批次或已获得勋章。刷新页面或下一局生效；进行中的对局不强行切换。</p>
+        </form>
+      </section>
+      <section id="records-panel" role="tabpanel" aria-labelledby="tab-records" hidden>
+        <div class="admin-toolbar"><label>关卡<select id="records-difficulty"><option value="all">全部关卡</option><option value="tutorial">新手</option><option value="easy">简单</option><option value="normal">普通</option><option value="hard">困难</option></select></label><label>参数版本<select id="records-version"><option value="all">全部版本</option><option value="current">当前参数</option><option value="outdated">已失效参数</option></select></label><button id="records-refresh" class="btn-secondary">刷新成绩</button></div>
+        <section class="admin-card"><div class="admin-section-heading"><div><h2>全员通关记录</h2><p id="records-count" role="status">正在读取…</p></div><div class="admin-actions"><button id="delete-selected" class="btn-danger" disabled>删除选中</button><button id="clear-records" class="btn-danger">清空全部成绩</button></div></div><p class="admin-caption">只可查看与删除。删除会影响对应玩家的排名及勋章，不支持修改成绩、补造分数或恢复。</p><div id="records-table" aria-live="polite"></div><div class="admin-pagination"><button id="records-prev" class="btn-secondary" disabled>上一页</button><span id="records-page" class="mono">第 1 页</span><button id="records-next" class="btn-secondary" disabled>下一页</button></div></section>
+      </section>
+    </div>
+    <footer class="competition-footer">管理员由 Appwrite 用户标签授权，管理操作由云端表权限校验，隐藏入口不是权限保护。</footer>
+  </main>
+  <dialog id="confirm-dialog" class="admin-dialog" aria-labelledby="confirm-title"><form method="dialog"><h2 id="confirm-title">确认操作</h2><p id="confirm-description"></p><label id="confirm-phrase-label" hidden>输入「清空全部成绩」确认<input id="confirm-phrase" autocomplete="off" /></label><p id="confirm-error" class="admin-error" role="alert" hidden></p><div class="admin-actions"><button value="cancel" class="btn-secondary" autofocus>取消</button><button id="confirm-accept" value="confirm" class="btn-danger">确认</button></div></form></dialog>
+  <script type="module" src="/src/admin-main.ts"></script>
+</body>
+</html>
