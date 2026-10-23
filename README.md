@@ -113,7 +113,7 @@ Google OAuth 验证时提交以下公开链接（无需登录即可访问）：
 - 隐私政策：`https://echomaze.pages.dev/privacy`
 - 服务条款：`https://echomaze.pages.dev/terms`
 
-两个页面复用 `src/styles.css` 与 `src/legal.css`，不加载游戏画布、Three.js 或云端 SDK，也不要求登录。对外链接使用无扩展名地址 `/privacy`、`/terms`；`vite.config.ts` 在开发与预览时重写，构建产物同时保留 `privacy.html`／`terms.html`，由 `public/_redirects` 保证静态托管可用。政策中的联系方式使用 GitHub Issues；页面内不硬编码部署域名，换自定义域名时只需按上面的步骤把新域名加入 Appwrite Platforms。
+两个页面复用 `src/styles.css` 与 `src/legal.css`，不加载游戏画布、Three.js 或云端 SDK，也不要求登录。对外链接使用无扩展名地址 `/privacy`、`/terms`；`vite.config.ts` 在开发与预览时重写，构建产物保留 `privacy.html`／`terms.html`，由 Cloudflare Pages 的 Pretty URLs 提供无扩展名访问。不要再添加 `/privacy → /privacy.html` 的 `_redirects` 规则：Pages 会把 `.html` 反向 308 回无扩展名地址，形成无限重定向。政策中的联系方式使用 GitHub Issues；页面内不硬编码部署域名，换自定义域名时只需按上面的步骤把新域名加入 Appwrite Platforms。
 
 `base` 保持 `/`，请部署在域名根路径。若主要用户在中国大陆，Google 登录与 Appwrite Cloud（FRA）可能访问不稳定，需要单独评估网络与合规方案。
 
