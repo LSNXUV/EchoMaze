@@ -2,7 +2,7 @@
 
 第一人称网页追逐游戏：在黑暗中记路，回声扫描短时揭示路线，同时暴露位置并引来怪物。
 
-项目默认离线运行；配置 Appwrite 后启用 Google 登录、云端配置和竞技榜。四个入口：游戏、竞技榜、管理后台、游戏简介。
+项目默认离线运行；配置 Appwrite 后启用 Google 登录、云端配置和竞技榜。六个入口：游戏、竞技榜、管理后台、游戏简介、隐私政策、服务条款。
 
 ## 操作与玩法
 
@@ -43,7 +43,7 @@
 
 设计参考工业仪表／技术终端与瑞士国际主义网格：黑灰底、单橙强调、小圆角、五档字体 12／14／18／28／40。
 
-- TypeScript + Three.js + DOM UI，Vite 四个 HTML 入口：`index.html`、`leaderboard.html`、`admin.html`、`intro.html`。
+- TypeScript + Three.js + DOM UI，Vite 六个 HTML 入口：`index.html`、`leaderboard.html`、`admin.html`、`intro.html`、`privacy.html`、`terms.html`。
 - `src/game/EchoMazeGame.ts`：状态、输入、对局快照、计数、结算、提交和配置同步。
 - `src/game/config.ts`、`level.ts`：连通随机迷宫、分档配置、道具概率与安全出生。
 - `src/game/settings-contract.ts`、`settings.ts`：配置边界、字段定义、版本与批次共享契约。
@@ -105,8 +105,15 @@ npm run mcp:appwrite -- platform <hostname>
    ```bash
    npm run mcp:appwrite -- platform <你的域名>
    ```
-   例如 `npm run mcp:appwrite -- platform echo-maze.pages.dev`。自定义域名也要单独添加。
+   例如 `npm run mcp:appwrite -- platform echomaze.pages.dev`。自定义域名也要单独添加。
 6. Google OAuth 的 Authorized redirect URI 仍然是 Appwrite 的回调地址，不需要改成新域名；但要在 Google Auth Platform → Audience 把应用从 Testing 发布为 Production，否则只有测试用户能登录。
+
+Google OAuth 验证时提交以下公开链接（无需登录即可访问）：
+
+- 隐私政策：`https://echomaze.pages.dev/privacy`
+- 服务条款：`https://echomaze.pages.dev/terms`
+
+两个页面复用 `src/styles.css` 与 `src/legal.css`，不加载游戏画布、Three.js 或云端 SDK，也不要求登录。对外链接使用无扩展名地址 `/privacy`、`/terms`；`vite.config.ts` 在开发与预览时重写，构建产物同时保留 `privacy.html`／`terms.html`，由 `public/_redirects` 保证静态托管可用。政策中的联系方式使用 GitHub Issues；页面内不硬编码部署域名，换自定义域名时只需按上面的步骤把新域名加入 Appwrite Platforms。
 
 `base` 保持 `/`，请部署在域名根路径。若主要用户在中国大陆，Google 登录与 Appwrite Cloud（FRA）可能访问不稳定，需要单独评估网络与合规方案。
 

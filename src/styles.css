@@ -571,6 +571,11 @@ html, body {
 .account-bar .btn-secondary { width: auto; padding: 8px 12px; font-size: var(--text-small); }
 .competition-filters #leaderboard-login, .competition-filters #leaderboard-logout { margin-left: 0; }
 .page-link { display: block; text-align: center; text-decoration: none; }
+.legal-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; font-size: var(--text-small); color: var(--color-text-secondary); }
+.legal-links a { display: inline-flex; align-items: center; min-height: 32px; color: var(--color-text-secondary); text-decoration: underline; text-decoration-color: var(--color-border); text-underline-offset: 3px; }
+.legal-links a:hover { color: var(--color-primary); text-decoration-color: var(--color-primary); }
+.legal-links span { color: var(--color-border); }
+.competition-footer .legal-links { margin-top: 8px; justify-content: flex-start; }
 .personal-card { width: 100%; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-card); }
 .difficulty-detail { width: 100%; font-size: var(--text-small); color: var(--color-text-secondary); text-align: center; overflow-wrap: anywhere; }
 .personal-overview { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 12px 14px; border-bottom: 1px solid var(--color-border); }

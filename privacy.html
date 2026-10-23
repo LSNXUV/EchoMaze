@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="console-dark" class="standalone-page">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0A0A0B" />
+  <link rel="icon" href="/favicon.ico?v=10" sizes="16x16 32x32 48x48 64x64" />
+  <link rel="icon" type="image/png" href="/favicon.png?v=10" sizes="256x256" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=10" />
+  <meta name="description" content="回声迷宫隐私政策：说明 Google 登录后收集哪些数据、用途、存储位置、保留期限以及数据删除方式。" />
+  <title>回声迷宫 · 隐私政策</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+  <link rel="stylesheet" href="/src/legal.css" />
+</head>
+<body class="competition-page legal-page">
+  <main class="legal-shell">
+    <nav class="legal-nav" aria-label="页面导航">
+      <a class="btn-secondary" href="./">← 返回迷宫</a>
+      <span class="mono">ECHO MAZE / PRIVACY</span>
+      <a class="btn-secondary" href="/terms">服务条款</a>
+    </nav>
+
+    <header class="legal-heading">
+      <p class="legal-eyebrow">Privacy Policy</p>
+      <h1>回声迷宫 · 隐私政策</h1>
+      <p>本政策说明回声迷宫（以下简称“本游戏”）在你使用游戏、竞技榜和管理后台时如何处理你的信息。本游戏可完全离线游玩，只有在主动使用 Google 登录后才会涉及账号和对局数据。</p>
+      <div class="legal-meta"><span>生效日期：2026-10-23</span><span>版本：v1</span><span>适用站点：本游戏公开网页版</span></div>
+      <div class="legal-summary">
+        <strong>English summary.</strong> Echo Maze is a free browser game. You can play offline without an account. If you sign in with Google, we store your Google account ID, display name and email address, plus the run records you submit, in Appwrite Cloud (EU region) to provide the leaderboard and personal records. We do not sell your data, show ads, or use third-party analytics. You can request deletion via GitHub Issues.
+      </div>
+    </header>
+
+    <div class="legal-sections">
+      <section>
+        <h2><span class="index">01</span>不登录时</h2>
+        <p>不登录也可以游玩全部关卡。此时本游戏不创建账号、不上传成绩，也不发起与账号相关的云端请求；排行榜和管理后台仅显示未登录状态。</p>
+        <p>游戏会在你的浏览器本地保存各难度的勋章记录（<code>localStorage</code> 中以 <code>echomaze.medals.</code> 开头的键），仅用于在菜单展示你本机的通关进度。你可以通过浏览器设置随时清除。</p>
+      </section>
+
+      <section>
+        <h2><span class="index">02</span>登录后收集的信息</h2>
+        <p>当你选择“使用 Google 登录”时，登录由 Google 完成，本游戏不会接触你的 Google 密码。登录后我们接收并存储以下信息：</p>
+        <table class="legal-table">
+          <thead><tr><th>类别</th><th>内容</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td>账号标识</td><td>Appwrite 用户 ID、Google 提供的显示名称和邮箱地址</td><td>识别账号、展示榜单名称、判断管理员身份</td></tr>
+            <tr><td>对局记录</td><td>成绩 ID、用户 ID 与名称、难度、用时、回声次数、拾取次数、得分、地图种子、规则版本、配置版本、成绩批次、提交时间</td><td>生成竞技榜、我的成绩、勋章与个人排名</td></tr>
+            <tr><td>会话信息</td><td>Appwrite 会话标识（由浏览器保存）</td><td>保持登录状态</td></tr>
+          </tbody>
+        </table>
+        <p>竞技榜只展示你的显示名称与成绩数据，不展示邮箱。管理后台仅向被授予管理员标签的账号开放成绩查看与删除能力。</p>
+        <p>本游戏不使用第三方广告、行为分析或跨站追踪脚本，也不会收集通讯录、精确位置、设备文件或支付信息。</p>
+      </section>
+
+      <section>
+        <h2><span class="index">03</span>信息的用途</h2>
+        <ul>
+          <li>提供 Google 登录、会话保持与退出登录。</li>
+          <li>记录并展示通关成绩、个人最好成绩、排名与勋章。</li>
+          <li>让管理员调整关卡与计分参数，并清理异常或无效成绩。</li>
+          <li>排查故障、防止滥用，并维持排行榜的可用性。</li>
+        </ul>
+        <p>我们不会将你的信息出售、出租，也不会用于广告定向或与上述目的无关的画像分析。</p>
+      </section>
+
+      <section>
+        <h2><span class="index">04</span>存储位置与共享</h2>
+        <p>数据存储于 Appwrite Cloud 的欧盟（法兰克福）区域，接口地址为 <code>https://fra.cloud.appwrite.io/v1</code>。Google 仅在你主动登录时参与身份验证，其自身的数据处理受 Google 隐私政策约束。</p>
+        <p>除以下情形外，我们不会向第三方提供你的信息：</p>
+        <ul>
+          <li>为运行服务所必需的基础设施提供方（Appwrite Cloud、静态托管平台）。</li>
+          <li>依据适用法律、司法或监管机关的合法要求。</li>
+          <li>为保护用户、运营者或公众的人身与财产安全所必需。</li>
+        </ul>
+        <p>竞技榜属于公开功能：登录用户可以看到榜单上其他玩家的显示名称与成绩。请不要在显示名称中填写你不希望公开的信息。</p>
+      </section>
+
+      <section>
+        <h2><span class="index">05</span>Cookie 与本地存储</h2>
+        <p>本游戏不使用广告或统计 Cookie。浏览器可能保存 Appwrite 会话标识以维持登录状态；本地存储仅保存勋章进度等游戏偏好。清除浏览器站点数据会同时退出登录并清除本地勋章记录。</p>
+      </section>
+
+      <section>
+        <h2><span class="index">06</span>保留期限</h2>
+        <p>账号与对局记录在账号存续期间保留，直至你请求删除、管理员清理无效成绩，或本服务停止运营。停止运营时，我们会在合理期限内删除或匿名化相关数据。</p>
+      </section>
+
+      <section>
+        <h2><span class="index">07</span>安全措施</h2>
+        <p>站点通过 HTTPS 传输数据；云端表权限限制普通账号只能读取配置、查询榜单和追加自己的通关记录，成绩的修改与删除仅限管理员；管理员身份由服务端用户标签判定。但请注意，本游戏成绩由浏览器上报，不具备服务端权威反作弊能力，排行榜数据仅用于娱乐性比较。</p>
+      </section>
+
+      <section>
+        <h2><span class="index">08</span>未成年人</h2>
+        <p>本游戏包含追逐与突然出现的惊吓画面，建议未成年人谨慎游玩。若你未达到所在地区可自行同意数据处理的年龄，请在监护人同意后使用 Google 登录功能。</p>
+      </section>
+
+      <section>
+        <h2><span class="index">09</span>你的权利</h2>
+        <ul>
+          <li>随时点击“退出登录”结束会话。</li>
+          <li>在竞技榜与“我的成绩”中查看与你账号关联的成绩。</li>
+          <li>通过下方联系方式请求访问、更正或删除你的账号与成绩数据。</li>
+          <li>撤回同意：停止使用登录功能即可；撤回不影响此前基于同意所作处理的合法性。</li>
+        </ul>
+        <p>删除请求通常会在 30 天内处理。为避免误删，我们可能要求你从待删除的账号发起验证。</p>
+      </section>
+
+      <section>
+        <h2><span class="index">10</span>政策变更</h2>
+        <p>本政策可能随功能或法规变化更新。重大变更会在本页面更新生效日期并以显著方式提示。继续使用本游戏即表示你接受更新后的政策。</p>
+      </section>
+
+      <section>
+        <h2><span class="index">11</span>联系我们</h2>
+        <p>隐私问题、数据访问或删除请求，请通过 GitHub Issues 提交：<a href="https://github.com/LSNXUV/EchoMaze/issues" target="_blank" rel="noopener noreferrer">github.com/LSNXUV/EchoMaze/issues</a>。请在标题中注明“隐私”或“数据删除”，并仅提供定位账号所需的最少信息，不要公开邮箱或其他敏感内容。</p>
+      </section>
+    </div>
+
+    <footer class="legal-footer">
+      <span>回声迷宫 · 隐私政策 v1 · 2026-10-23</span>
+      <nav aria-label="相关文档"><a href="/privacy" aria-current="page">隐私政策</a><a href="/terms">服务条款</a><a href="./">返回游戏</a></nav>
+    </footer>
+  </main>
+</body>
+</html>
