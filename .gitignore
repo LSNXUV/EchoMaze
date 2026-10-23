@@ -1,0 +1,15 @@
+node_modules/
+dist/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+!.env.setup.example
+!.env.production
+.ks_sso/
+.appwrite-mcp-auth.json
+.wrangler/
+.dev.vars
