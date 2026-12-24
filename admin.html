@@ -46,7 +46,7 @@
         <section class="admin-card"><div class="admin-section-heading"><div><h2>全员通关记录</h2><p id="records-count" role="status">正在读取…</p></div><div class="admin-actions"><button id="delete-selected" class="btn-danger" disabled>删除选中</button><button id="clear-records" class="btn-danger">清空全部成绩</button></div></div><p class="admin-caption">只可查看与删除。删除会影响对应玩家的排名及勋章，不支持修改成绩、补造分数或恢复。</p><div id="records-table" aria-live="polite"></div><div class="admin-pagination"><button id="records-prev" class="btn-secondary" disabled>上一页</button><span id="records-page" class="mono">第 1 页</span><button id="records-next" class="btn-secondary" disabled>下一页</button></div></section>
       </section>
     </div>
-    <footer class="competition-footer">管理员由 Appwrite 用户标签授权，管理操作由云端表权限校验，隐藏入口不是权限保护。<nav class="legal-links" aria-label="隐私与条款"><a href="/privacy">隐私政策</a><span>·</span><a href="/terms">服务条款</a></nav></footer>
+    <footer class="competition-footer">管理员由服务端配置或 D1 管理员标记授权，管理操作由服务端接口校验，隐藏入口不是权限保护。<nav class="legal-links" aria-label="隐私与条款"><a href="/privacy">隐私政策</a><span>·</span><a href="/terms">服务条款</a></nav></footer>
   </main>
   <dialog id="confirm-dialog" class="admin-dialog" aria-labelledby="confirm-title"><form method="dialog"><h2 id="confirm-title">确认操作</h2><p id="confirm-description"></p><label id="confirm-phrase-label" hidden>输入「清空全部成绩」确认<input id="confirm-phrase" autocomplete="off" /></label><p id="confirm-error" class="admin-error" role="alert" hidden></p><div class="admin-actions"><button value="cancel" class="btn-secondary" autofocus>取消</button><button id="confirm-accept" value="confirm" class="btn-danger">确认</button></div></form></dialog>
   <script type="module" src="/src/admin-main.ts"></script>

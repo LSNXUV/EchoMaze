@@ -1,0 +1,13 @@
+# Local-only Wrangler config for `npm run dev:cf` and `npm run db:migrate:local`.
+# Intentionally NOT named `wrangler.toml` so Cloudflare Pages Git deployments
+# manage the production D1 binding (`DB`) and secrets cleanly in the Dashboard.
+
+name = "echo-maze"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "./dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "echomaze_db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

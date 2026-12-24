@@ -1,34 +1,30 @@
-import { Account, OAuthProvider, type Models } from 'appwrite';
-import { cloudClient, cloudConfigured } from './game/cloud';
+import { apiFetch, apiUrl, cloudConfigured, type CloudUser } from './game/cloud';
 
-export type AppUser = Models.User<Models.Preferences>;
+export type AppUser = CloudUser;
 
-/** Silent session probe. Returns null for signed-out users and unconfigured deployments. */
+/** Silent session probe. Returns null for signed-out users and offline deployments. */
 export async function currentUser(): Promise<AppUser | null> {
   if (!cloudConfigured()) return null;
   try {
-    return await new Account(cloudClient()).get();
+    const data = await apiFetch<{ user: AppUser | null }>('/api/auth/me');
+    return data.user ?? null;
   } catch {
     return null;
   }
 }
 
 export function loginWithGoogle(): void {
-  if (!cloudConfigured()) throw new Error('尚未配置 Appwrite 项目');
-  const page = `${location.origin}${location.pathname}`;
-  new Account(cloudClient()).createOAuth2Session({
-    provider: OAuthProvider.Google,
-    success: page,
-    failure: `${page}?auth=failed`,
-  });
+  if (!cloudConfigured()) throw new Error('尚未启用云端后端');
+  const next = encodeURIComponent(location.pathname || '/');
+  location.assign(apiUrl(`/api/auth/login?next=${next}`));
 }
 
 export async function logout(): Promise<void> {
   if (!cloudConfigured()) return;
   try {
-    await new Account(cloudClient()).deleteSession({ sessionId: 'current' });
+    await apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
   } catch {
-    // Already signed out or the session expired.
+    // Already signed out or backend unavailable.
   }
 }
 

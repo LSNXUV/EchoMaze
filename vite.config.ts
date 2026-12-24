@@ -24,9 +24,21 @@ function cleanLegalUrls(): Plugin {
   };
 }
 
+const cfApiOrigin = process.env.CF_API_ORIGIN?.trim();
+
 export default defineConfig({
   base: '/',
   plugins: [cleanLegalUrls()],
+  server: cfApiOrigin
+    ? {
+        proxy: {
+          '/api': {
+            target: cfApiOrigin,
+            changeOrigin: false,
+          },
+        },
+      }
+    : undefined,
   build: {
     rollupOptions: {
       input: {

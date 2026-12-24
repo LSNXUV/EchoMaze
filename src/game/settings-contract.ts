@@ -1,15 +1,7 @@
 import { DEFAULT_DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyConfig, type DifficultyId } from './config';
-
-/** Appwrite table configuration. Project and endpoint live in `src/appwrite.ts`. */
-const env = import.meta.env ?? {};
-export const DATABASE_ID = env.VITE_APPWRITE_DATABASE_ID || 'echomaze_db';
-export const RUN_TABLE_ID = env.VITE_APPWRITE_RUNS_TABLE_ID || 'run_records';
-export const SETTINGS_TABLE_ID = env.VITE_APPWRITE_SETTINGS_TABLE_ID || 'game_settings';
-export const SETTINGS_ROW_ID = 'active';
-/** Administrator label set in the Appwrite console; client checks are UX only. */
-export const ADMIN_LABEL = 'admin';
-export const ADMIN_USER_ID = env.VITE_ADMIN_USER_ID || '';
 import { freshMediaDefaults, validateMedia, type MediaSettings } from './media-contract';
+
+export const SETTINGS_ROW_ID = 'active';
 
 export const SETTINGS_SCHEMA_VERSION = 1;
 export const CHALLENGE_VERSION = 3;

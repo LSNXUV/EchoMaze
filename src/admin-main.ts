@@ -2,11 +2,10 @@ import './styles.css';
 import './admin.css';
 import { installAdminShortcut } from './ui/admin-shortcut';
 installAdminShortcut();
-import { pingAppwrite } from './appwrite';
-void pingAppwrite();
 import { AdminService, type RecordFilter } from './admin-service';
 import { authFailed, currentUser, displayName, loginWithGoogle, logout } from './auth';
-import { cloudConfigured, isAdministrator } from './game/cloud';
+import { cloudConfigured, isAdministrator, probeCloudHealth } from './game/cloud';
+void probeCloudHealth();
 import { DIFFICULTIES, type DifficultyId } from './game/config';
 import { CHALLENGE_VERSION, DEFAULT_SETTINGS, DIFFICULTY_FIELDS, ITEM_TYPES, SCORE_FIELDS, validateSettings, type GameSettings } from './game/settings-contract';
 import { formatTimeMs, formatNumber } from './ui/competition-view';
@@ -132,7 +131,7 @@ async function loadRecords(reset = false): Promise<void> {
     const page = await service.listRecords(filter(), saved, cursors[pageIndex]);
     if (token !== refreshToken) return;
     rows = page.rows; total = page.total;
-    cursors[pageIndex + 1] = rows.length === 25 ? rows.at(-1)?.$id : undefined;
+    cursors[pageIndex + 1] = page.nextCursor ?? undefined;
     if (!rows.length && pageIndex > 0) { pageIndex--; await loadRecords(); return; }
     paintRecords();
   } catch (error) { if (token === refreshToken) status(`成绩读取失败：${(error as Error).message}`, true); }
@@ -218,20 +217,21 @@ async function boot(): Promise<void> {
   try {
     const user = await currentUser();
     if (!user) {
+      const health = await probeCloudHealth();
       $('admin-denied').hidden = false;
-      $('denied-message').textContent = !cloudConfigured() ? '尚未配置 Appwrite 项目，管理台不可用。'
+      $('denied-message').textContent = !cloudConfigured() || !health.ok ? '尚未连接云端后端，管理台不可用。'
         : authFailed() ? 'Google 登录失败，请重试。' : '请使用 Google 登录管理员账号。';
       status('未登录或后端未配置。', true); return;
     }
     $('admin-account').textContent = `${displayName(user)} · ${user.email.split('@')[0]}`;
-    console.info(`[Appwrite] signed in · ${user.$id} · ${user.email}`);
+    console.info(`[Cloudflare D1] signed in · ${user.id} · ${user.email}`);
     $('admin-logout').hidden = false;
     if (!isAdministrator(user)) { $('admin-denied').hidden = false; status('当前账号没有管理员权限。', true); return; }
     await service.authenticate();
     saved = await service.readSettings(); draft = structuredClone(saved); $('admin-workspace').hidden = false;
     mediaEditor.acceptSnapshot(saved, true); paintFields(); status(`管理员验证通过 · 参数 R${saved.revision} / 素材 M${saved.mediaRevision}`); await loadRecords(true);
   } catch (error) {
-    $('admin-denied').hidden = false; $('denied-message').textContent = '读取配置失败，请确认 Appwrite 表结构与权限已配置。'; status((error as Error).message, true);
+    $('admin-denied').hidden = false; $('denied-message').textContent = '读取配置失败，请确认 Cloudflare D1 表结构与绑定已配置。'; status((error as Error).message, true);
   }
 }
 $('admin-login').addEventListener('click', () => {

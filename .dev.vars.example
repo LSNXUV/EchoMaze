@@ -1,0 +1,13 @@
+# Copy to `.dev.vars` for local `npm run dev:cf` testing (never commit `.dev.vars`).
+# In Cloudflare Pages production, configure these in Settings -> Variables and Secrets.
+
+GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=your-google-client-secret
+
+# Optional comma-separated admin allowlist (server-side authoritative).
+# You can also grant admin directly in D1: UPDATE users SET is_admin = 1 WHERE email = 'you@example.com';
+ADMIN_EMAILS=you@example.com
+ADMIN_USER_IDS=
+
+# Optional explicit public origin override (defaults to request URL origin, e.g. http://127.0.0.1:8788).
+# APP_ORIGIN=https://echomaze.pages.dev

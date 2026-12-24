@@ -1,12 +1,11 @@
 import './styles.css';
 import { installAdminShortcut } from './ui/admin-shortcut';
 installAdminShortcut();
-import { pingAppwrite } from './appwrite';
-void pingAppwrite();
+import { probeCloudHealth, cloudConfigured } from './game/cloud';
+void probeCloudHealth();
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from './game/config';
 import { Leaderboard, type CompetitionSnapshot } from './game/leaderboard';
 import { loadGameSettings } from './game/settings';
-import { cloudConfigured } from './game/cloud';
 import { authFailed, currentUser, displayName, loginWithGoogle, logout } from './auth';
 import { formatTimeMs, formatNumber, renderPersonalSummary } from './ui/competition-view';
 import { createMedalArt } from './ui/medal-art';
@@ -90,8 +89,10 @@ async function refresh(): Promise<void> {
     const user = await currentUser();
     if (token !== refreshId) return;
     if (!user) {
+      const health = await probeCloudHealth();
+      if (token !== refreshId) return;
       snapshot = null; paint();
-      status.textContent = cloudConfigured() ? '登录后查看云端竞技榜。' : '云端竞技榜尚未配置。';
+      status.textContent = cloudConfigured() && health.ok ? '登录后查看云端竞技榜。' : '云端竞技榜尚未配置或未连接。';
       return;
     }
     await loadGameSettings(true);
@@ -123,7 +124,7 @@ async function initAccount(): Promise<void> {
   if (authFailed()) accountName.textContent = 'Google 登录失败';
   const user = await currentUser();
   if (!user) return;
-  console.info(`[Appwrite] signed in · ${user.$id} · ${user.email}`);
+  console.info(`[Cloudflare D1] signed in · ${user.id} · ${user.email}`);
   accountName.textContent = displayName(user);
   loginButton.hidden = true; logoutButton.hidden = false;
 }

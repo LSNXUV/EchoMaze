@@ -2,7 +2,7 @@
 
 ## 当前版本
 
-v0.5.0。六个 HTML 入口：
+v0.6.0。六个 HTML 入口：
 
 - 游戏 `index.html`
 - 竞技榜 `leaderboard.html`
@@ -31,24 +31,23 @@ v0.5.0。六个 HTML 入口：
 
 ## 云端与发布
 
-- Appwrite Cloud + Google OAuth；客户端 SDK 使用 `appwrite`，初始化脚本使用 `node-appwrite`。
-- 项目、数据库、表 ID 通过 Vite 环境变量配置，不硬编码具体项目。
-- 未配置项目 ID 时必须完全离线，不发起云端请求。
-- 配置表 `game_settings` / 行 `active`：登录用户可读，只有 `admin` 标签可更新。
-- 成绩表 `run_records`：登录用户可读和追加，只有 `admin` 标签可删除；所有账号均无成绩更新权限。后台只能查看/删除，禁止新增、修改、导入成绩。
-- 管理员通过 Appwrite 用户 `admin` 标签授权。标签只能由服务端 API Key 或控制台修改，客户端判断只用于界面提示。
-- 新局 append-only，以 run ID 幂等；保存配置递增 revision 但不删除成绩；清空先递增 score epoch，再串行删除旧 epoch。
-- 当前 `config_revision` / `score_epoch` 以实际配置为准，不得硬编码为永恒常量；共享契约定义于 `settings-contract.ts`。
+- Cloudflare Pages Functions（`functions/api/**`、`server/**`）+ Cloudflare D1（`migrations/0001_init.sql`）+ Google OAuth（PKCE + 同站 `HttpOnly` 会话 Cookie，数据库仅存令牌 SHA-256 哈希）。
+- D1 绑定名统一为 `DB`，生产数据库 ID 与 OAuth 密钥仅通过 Cloudflare Pages Dashboard 绑定与配置，不在仓库根目录放置带占位 ID 的 `wrangler.toml`，不硬编码具体项目或域名。
+- 设置 `VITE_CLOUD_ENABLED=false` 时必须完全离线，不发起任何云端请求；未绑定后端或未登录时优雅降级为离线游玩。
+- 配置表 `game_settings` / 行 `active`：登录用户可读，仅服务端授权管理员可更新（带版本乐观锁校验）。
+- 成绩表 `run_records`：登录用户可读和幂等追加（服务端复算计分规则），仅服务端授权管理员可删除；所有账号均无成绩更新接口。后台只能查看/删除，禁止新增、修改、导入成绩。
+- 管理员通过服务端环境变量 `ADMIN_EMAILS` / `ADMIN_USER_IDS` 或 D1 `users.is_admin = 1` 授权。客户端 `isAdmin` 仅用于界面提示，所有管理接口必须服务端鉴权。
+- 新局 append-only，以 run ID 幂等；保存配置递增 revision 但不删除成绩；清空先原子递增 score epoch，再删除旧 epoch 成绩。
+- 当前 `config_revision` / `score_epoch` 以实际配置为准，不得硬编码为永恒常量；前后端共享契约定义于 `src/game/settings-contract.ts`、`src/game/media-contract.ts`、`src/game/scoring.ts`。
 - `EchoMazeGame` 使用不可变局内参数和计分快照；新局重新读配置，配置读取失败只运行离线局，不能回连后误入榜。
 - 用户可见 tutorial 名称为「新手」，内部 ID 保持稳定。地图、道具、奶龙、回声、勋章、计分均采用后台配置。
-- 发布到静态托管时，Appwrite 平台白名单必须包含部署域名；OAuth success/failure 只能回到白名单域名。
-- 不提交 `.env.local`、`.env.setup`、Appwrite API Key、Google OAuth secret 或浏览器会话数据。
+- OAuth 回调地址统一为 `<origin>/api/auth/callback`，`next` 跳转路径必须严格限制为同站非 `/api/` 相对路径；写操作接口必须执行同源校验。
+- 不提交 `.env.local`、`.dev.vars`、Google OAuth secret 或浏览器会话数据。
 
 ## 验证原则
 
-- QA 禁止向生产写测试分数或修改难度。使用 `?test=1&noleaderboard=1`、mock 读写或已登录只读模式。
+- QA 禁止向生产写测试分数或修改难度。使用 `?test=1&noleaderboard=1`、本地 D1（`npm run dev:cf`）或已登录只读模式。
 - 原站存在真实玩家并发操作：比对基线行的字段和时间戳，不要求整库永远行数相等，不删除他人的合法新增成绩。
-- 不得以 CLI 服务身份替代浏览器 `Account.get()` 的玩家身份。
 - 软件渲染不作 FPS 结论；客户端成绩非权威反作弊。
 - 自动频谱、截图与像素检查不能冒充真人主观听感或真实硬件性能结论。
 
@@ -58,4 +57,6 @@ v0.5.0。六个 HTML 入口：
 npm install
 npm run build
 npm run dev
+npm run db:migrate:local
+npm run dev:cf
 ```

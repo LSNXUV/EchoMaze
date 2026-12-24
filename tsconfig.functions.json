@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "types": ["@cloudflare/workers-types"]
+  },
+  "include": [
+    "functions/**/*.ts",
+    "server/**/*.ts",
+    "src/game/config.ts",
+    "src/game/media-contract.ts",
+    "src/game/settings-contract.ts",
+    "src/game/scoring.ts"
+  ]
+}

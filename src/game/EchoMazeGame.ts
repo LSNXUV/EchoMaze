@@ -13,7 +13,7 @@
  * - Hunter graph navigation: patrols corridors, hunts last known pulse position
  * - Item pickups: freeze/speed/phase with distinct silhouettes
  * - Procedural audio: synthesized sonar, heartbeat, hunter drones, impacts
- * - Leaderboard via Appwrite TablesDB (Google OAuth session)
+ * - Leaderboard via Cloudflare Pages Functions + D1 (Google OAuth session)
  *
  * This build is a complete vertical slice: tutorial + 3 difficulties, working
  * leaderboard, full game loop with restart, medals, and victory screen.

@@ -7,9 +7,9 @@ playwright-report/
 .env
 .env.*
 !.env.example
-!.env.setup.example
 !.env.production
 .ks_sso/
 .appwrite-mcp-auth.json
 .wrangler/
 .dev.vars
+!.dev.vars.example

@@ -2,9 +2,9 @@ import './styles.css';
 import { EchoMazeGame } from './game/EchoMazeGame';
 import { installAdminShortcut } from './ui/admin-shortcut';
 import { authFailed, currentUser, displayName, loginWithGoogle, logout } from './auth';
-import { pingAppwrite } from './appwrite';
+import { probeCloudHealth } from './game/cloud';
 
-void pingAppwrite();
+void probeCloudHealth();
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game-canvas');
 if (!canvas) throw new Error('Canvas not found');
@@ -17,11 +17,17 @@ const accountName = document.getElementById('account-name');
 const accountLogin = document.getElementById('account-login') as HTMLButtonElement | null;
 const accountLogout = document.getElementById('account-logout') as HTMLButtonElement | null;
 if (accountName && accountLogin && accountLogout) {
-  void pingAppwrite().then((ok) => { if (!ok) accountName.textContent = 'Appwrite 连接失败 · 离线游玩'; });
+  let signedIn = false;
+  void probeCloudHealth().then((health) => {
+    if (signedIn) return;
+    if (!health.ok) accountName.textContent = '云端未连接 · 离线游玩';
+    else if (health.authConfigured === false) accountName.textContent = 'Google 登录未配置 · 离线游玩';
+  });
   if (authFailed()) accountName.textContent = 'Google 登录失败 · 可离线游玩';
   void currentUser().then((user) => {
     if (!user) return;
-    console.info(`[Appwrite] signed in · ${user.$id} · ${user.email}`);
+    signedIn = true;
+    console.info(`[Cloudflare D1] signed in · ${user.id} · ${user.email}`);
     accountName.textContent = displayName(user);
     accountLogin.hidden = true;
     accountLogout.hidden = false;

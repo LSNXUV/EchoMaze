@@ -36,7 +36,7 @@ export function validateResourceUrl(value: unknown, label = '资源链接'): str
     const url = new URL(text, 'https://resource.invalid');
     let pathname: string;
     try { pathname = decodeURIComponent(url.pathname); } catch { throw new Error(`${label}包含无效的转义字符`); }
-    if (url.origin !== 'https://resource.invalid' || /^\/v[12](?:\/|$)/.test(pathname)) {
+    if (url.origin !== 'https://resource.invalid' || /^\/(?:v[12]|api)(?:\/|$)/.test(pathname)) {
       throw new Error(`${label}必须是本站素材路径，不能是数据接口`);
     }
     return text;
