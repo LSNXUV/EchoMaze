@@ -49,7 +49,10 @@ export const DIFFICULTY_FIELDS: NumericField[] = [
   { key: 'pulseCooldown', label: '回声冷却（秒）', min: 0.5, max: 15, step: 0.1 },
   { key: 'pulseRange', label: '回声扫描范围', min: 8, max: 120, step: 1 },
   { key: 'revealDuration', label: '亮屏余晖（秒）', min: 0.2, max: 10, step: 0.1 },
+  { key: 'sprintDuration', label: '冲刺蓄力时长（秒）', min: 1, max: 30, step: 0.1, hint: '满格按住 Shift 可持续冲刺的时间' },
+  { key: 'sprintRecovery', label: '冲刺恢复耗时（秒）', min: 1, max: 30, step: 0.1, hint: '从空槽恢复至满格所需时间' },
 ];
+const OPTIONAL_DIFFICULTY_DEFAULTS = new Set<keyof DifficultyConfig>(['sprintDuration', 'sprintRecovery']);
 export const SCORE_FIELDS: Array<{ key: keyof ScoreRule; label: string; min: number; max: number }> = [
   { key: 'base', label: '基础分', min: 0, max: 100000 },
   { key: 'referenceSeconds', label: '时间参考（秒）', min: 1, max: 14400 },
@@ -77,7 +80,18 @@ export function validateSettings(value: unknown): GameSettings {
     const cfg = input.difficulties?.[id];
     if (!cfg) throw new Error(`缺少${DEFAULT_DIFFICULTIES[id].label}配置`);
     for (const field of DIFFICULTY_FIELDS) {
-      (result.difficulties[id] as unknown as Record<string, number>)[field.key] = number(cfg[field.key], field.label, field.min, field.max, field.step === 1);
+      // Pre-stamina payloads remain readable without a production DB migration.
+      const rawValue =
+        cfg[field.key] === undefined && OPTIONAL_DIFFICULTY_DEFAULTS.has(field.key)
+          ? DEFAULT_DIFFICULTIES[id][field.key]
+          : cfg[field.key];
+      (result.difficulties[id] as unknown as Record<string, number>)[field.key] = number(
+        rawValue,
+        field.label,
+        field.min,
+        field.max,
+        field.step === 1,
+      );
     }
     if (cfg.itemMinimum > cfg.items) throw new Error('道具保底不能大于候选数量');
     if (cfg.itemMinimum + cfg.hunters + 2 > cfg.cols * cfg.rows) throw new Error('地图空间不足，无法容纳道具保底、怪物和出入口');

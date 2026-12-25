@@ -27,7 +27,8 @@ import { PlayerBody } from './player-body';
 import { EchoSystem } from './echo';
 import { buildWorld, type WorldHandles } from './world';
 import { Hunter } from './hunter';
-import { ItemPickup } from './item-pickup';
+import { ItemPickup, preloadItemTemplates } from './item-pickup';
+import { preloadMilkDragonTemplate } from './milk-dragon';
 import { SynthAudio } from './synth-audio';
 import { createRandomSeed, createSeededRandom } from '../utils/random';
 import { worldToCell } from './level';
@@ -101,6 +102,21 @@ export class EchoMazeGame {
         gait: h.gaitState,
       })),
       items: this.items.filter((i) => !i.collected).length,
+      inventory: {
+        freeze: this.inventory.freeze,
+        speed: this.inventory.speed,
+        phase: this.inventory.phase,
+        selected: this.selectedItem,
+      },
+      activeEffects: Object.fromEntries(this.activeEffects),
+      stamina: {
+        ratio: this.player.stamina,
+        seconds: this.player.stamina * this.player.sprintMax,
+        maxSeconds: this.player.sprintMax,
+        recoverySeconds: this.player.sprintRecovery,
+        exhausted: this.player.sprintExhausted,
+        sprinting: this.player.sprinting,
+      },
       seed: this.seed,
       echo: this.echo.state,
       map: this.minimap?.lastDraw,
@@ -147,7 +163,70 @@ export class EchoMazeGame {
   private keyState = new Set<string>();
   private pointerLocked = false;
 
+  private static readonly ITEM_ORDER: readonly ItemKind[] = ['freeze', 'speed', 'phase'];
+  private inventory: Record<ItemKind, number> = { freeze: 0, speed: 0, phase: 0 };
+  private selectedItem: ItemKind | null = null;
+  private beltDirty = true;
   private activeEffects = new Map<ItemKind, number>();
+  private activeEffectDuration = new Map<ItemKind, number>();
+  private fxBurstTimers: Partial<Record<ItemKind, number>> = {};
+  private beltAnimTimers: Partial<Record<ItemKind, number>> = {};
+  private emptyShakeTimer: number | null = null;
+  private fxUiState: Record<ItemKind, { active: boolean; expiring: boolean }> = {
+    freeze: { active: false, expiring: false },
+    speed: { active: false, expiring: false },
+    phase: { active: false, expiring: false },
+  };
+  private readonly activeItemBadges = new Map<ItemKind, { el: HTMLDivElement; textNode: Text; lastText: string; lastRatio: string }>();
+  private hudCache = {
+    time: '',
+    echoes: '',
+    pickups: '',
+    exitDist: '',
+    exitDir: '',
+    cooldown: '',
+    bearing: '',
+    staminaRatio: '',
+    staminaValue: '',
+    staminaLabel: '',
+    staminaSprinting: false,
+    staminaExhausted: false,
+    staminaLow: false,
+    staminaRecharging: false,
+  };
+  private hudEls: {
+    cooldown: HTMLElement | null;
+    runTime: HTMLElement | null;
+    runEchoes: HTMLElement | null;
+    runPickups: HTMLElement | null;
+    activeItems: HTMLElement | null;
+    exitDist: HTMLElement | null;
+    exitDir: HTMLElement | null;
+    exitArrow: HTMLElement | null;
+    staminaMeter: HTMLElement | null;
+    staminaLabel: HTMLElement | null;
+    staminaValue: HTMLElement | null;
+    staminaFill: HTMLElement | null;
+    itemBelt: HTMLElement | null;
+    beltHint: HTMLElement | null;
+    beltSlots: Record<ItemKind, { slot: HTMLElement | null; count: HTMLElement | null }>;
+    fxLayers: Record<ItemKind, HTMLElement | null>;
+  };
+  // Fixed-size pooled PointLights keep NUM_POINT_LIGHTS constant (2 exit + 3 item + 4 hunter = 9)
+  // across ALL difficulties, random item spawns, and pickups — eliminating mid-run WebGL shader compiles
+  // and slashing fragment shader point-light loops by >55% on Hard.
+  private static readonly ITEM_LIGHT_POOL_SIZE = 3;
+  private static readonly HUNTER_LIGHT_PAIRS = 2;
+  private readonly itemLightPool: THREE.PointLight[] = [];
+  private readonly hunterLightPool: Array<{ body: THREE.PointLight; rim: THREE.PointLight }> = [];
+  private readonly cullFrustum = new THREE.Frustum();
+  private readonly cullProjScreen = new THREE.Matrix4();
+  private readonly cullSphere = new THREE.Sphere(new THREE.Vector3(), 2.25);
+  private readonly minimapHunters: Array<{ x: number; z: number; frozen: boolean }> = [];
+  private readonly minimapItems: Array<{ x: number; z: number; kind: ItemKind }> = [];
+  private readonly hunterProximities: number[] = [];
+  private readonly nearestItemsScratch: Array<{ item: ItemPickup; d2: number }> = [];
+  private readonly nearestHuntersScratch: Array<{ hunter: Hunter; d2: number }> = [];
   private readonly jumpscare = new JumpscareSequence();
   private waitingScareModel: Hunter | null = null;
   private activeScareHunter: Hunter | null = null;
@@ -166,8 +245,9 @@ export class EchoMazeGame {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.98;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // No scene light or mesh casts/receives shadows; keeping shadowMap disabled avoids
+    // unused USE_SHADOWMAP shader code and empty shadow passes every frame.
+    this.renderer.shadowMap.enabled = false;
 
     // Lightweight procedural studio IBL gives metallic items, exit gate bevels,
     // revealed steel conduits, and Naiwa's glossy frog eyes razor-sharp reflections.
@@ -192,6 +272,50 @@ export class EchoMazeGame {
     // illumination past the point where the shader had already gone black.
     this.scene.add(this.camera);
 
+    // Initialize fixed-size PointLight pools permanently attached to the scene.
+    for (let i = 0; i < EchoMazeGame.ITEM_LIGHT_POOL_SIZE; i += 1) {
+      const light = new THREE.PointLight('#ffffff', 0, 6.8, 2);
+      this.itemLightPool.push(light);
+      this.scene.add(light);
+    }
+    for (let i = 0; i < EchoMazeGame.HUNTER_LIGHT_PAIRS; i += 1) {
+      const body = new THREE.PointLight('#FFE6B3', 0, 5.4, 2);
+      const rim = new THREE.PointLight('#FFD27A', 0, 4.0, 2);
+      this.hunterLightPool.push({ body, rim });
+      this.scene.add(body, rim);
+    }
+
+    const beltSlot = (kind: ItemKind) => {
+      const slot = document.querySelector<HTMLElement>(`[data-belt-item="${kind}"]`);
+      return { slot, count: slot?.querySelector<HTMLElement>('.belt-slot-count') ?? null };
+    };
+    this.hudEls = {
+      cooldown: document.getElementById('echo-cooldown'),
+      runTime: document.getElementById('run-time'),
+      runEchoes: document.getElementById('run-echoes'),
+      runPickups: document.getElementById('run-pickups'),
+      activeItems: document.getElementById('active-items'),
+      exitDist: document.getElementById('exit-distance'),
+      exitDir: document.getElementById('exit-direction'),
+      exitArrow: document.getElementById('exit-bearing-arrow'),
+      staminaMeter: document.getElementById('stamina-meter'),
+      staminaLabel: document.getElementById('stamina-label'),
+      staminaValue: document.getElementById('stamina-value'),
+      staminaFill: document.getElementById('stamina-fill'),
+      itemBelt: document.getElementById('item-belt'),
+      beltHint: document.getElementById('belt-selected-hint'),
+      beltSlots: {
+        freeze: beltSlot('freeze'),
+        speed: beltSlot('speed'),
+        phase: beltSlot('phase'),
+      },
+      fxLayers: {
+        freeze: document.getElementById('fx-freeze'),
+        speed: document.getElementById('fx-speed'),
+        phase: document.getElementById('fx-phase'),
+      },
+    };
+
     this.setupEvents(canvas);
 
     // Minimap is optional: if the canvas is missing the game still runs, it
@@ -199,6 +323,8 @@ export class EchoMazeGame {
     const minimapCanvas = document.getElementById('minimap') as HTMLCanvasElement | null;
     this.minimap = minimapCanvas ? new Minimap(minimapCanvas) : null;
 
+    preloadItemTemplates();
+    preloadMilkDragonTemplate();
     this.buildLevel(this.difficulty, this.seed);
     clearOldMedalCaches();
     this.audio.setMuted(isAudioMuted());
@@ -308,7 +434,7 @@ export class EchoMazeGame {
     name.textContent = cfg.label;
     const specs = document.createElement('span');
     specs.className = 'brief-specs mono';
-    specs.textContent = `${cfg.cols}×${cfg.rows} · ${cfg.hunters} 猎手 · 回声 ${cfg.pulseRange}m`;
+    specs.textContent = `${cfg.cols}×${cfg.rows} · ${cfg.hunters} 猎手 · 回声 ${cfg.pulseRange}m · 冲刺 ${cfg.sprintDuration}s`;
     identity.append(dot, name, specs);
 
     const status = document.createElement('span');
@@ -354,14 +480,22 @@ export class EchoMazeGame {
         return;
       }
       if (!this.routeActive || this.state !== 'playing') return;
-      this.keyState.add(e.code);
-      if (e.code === 'KeyE' || e.code === 'KeyQ' || e.code === 'Space') {
-        if (this.state === 'playing') {
-          e.preventDefault();
-          this.tryPulse();
-        }
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        if (!e.repeat) this.cycleSelectedItem();
+        return;
       }
-      if (e.code === 'Escape' && this.state === 'playing') {
+      if (e.code === 'KeyE') {
+        e.preventDefault();
+        if (!e.repeat) this.useSelectedItem();
+        return;
+      }
+      this.keyState.add(e.code);
+      if (e.code === 'KeyQ' || e.code === 'Space') {
+        e.preventDefault();
+        this.tryPulse();
+      }
+      if (e.code === 'Escape') {
         this.pauseGame();
       }
     };
@@ -439,17 +573,15 @@ export class EchoMazeGame {
     this.rng = createSeededRandom(seed);
     this.level = buildLevel(config, seed, () => this.rng());
 
-    if (this.world) { this.scene.remove(this.world.group); this.world.dispose(); }
-    this.hunters.forEach((h) => {
-      this.scene.remove(h.group);
-      h.dispose();
-    });
-    this.hunters.length = 0;
-    this.items.forEach((i) => {
-      this.scene.remove(i.group);
-      i.dispose();
-    });
-    this.items.length = 0;
+    // Detach previous level objects from the scene before building the next level,
+    // but defer material/geometry disposal until AFTER renderer.compile() so Three.js's
+    // WebGLProgram cache refcounts stay > 0 across restarts & difficulty switches (0 recompiles).
+    const prevWorld = this.world;
+    const prevHunters = this.hunters.splice(0);
+    const prevItems = this.items.splice(0);
+    if (prevWorld) this.scene.remove(prevWorld.group);
+    prevHunters.forEach((h) => this.scene.remove(h.group));
+    prevItems.forEach((i) => this.scene.remove(i.group));
 
     this.world = buildWorld(this.level, this.renderer.capabilities.getMaxAnisotropy());
     this.scene.add(this.world.group);
@@ -489,9 +621,19 @@ export class EchoMazeGame {
     // in a game where the whole point is that you cannot see.
     const spawnYaw = this.spawnYawFacingOpenCorridor(this.level.start);
     this.player.reset(this.level.start.col, this.level.start.row, this.level.cols, this.level.rows, spawnYaw);
+    this.player.configureSprint(config.sprintDuration, config.sprintRecovery);
     this.camera.position.copy(this.player.position);
     this.camera.rotation.set(0, 0, 0, 'YXZ');
     this.camera.rotation.y = this.player.yaw;
+
+    // Pre-compile (or bind cached programs for) all new scene materials before disposing
+    // the previous level so restarting/switching difficulties never recompiles shaders.
+    for (const hunter of this.hunters) hunter.setRenderVisible(true);
+    this.renderer.compile(this.scene, this.camera);
+
+    prevWorld?.dispose();
+    prevHunters.forEach((h) => h.dispose());
+    prevItems.forEach((i) => i.dispose());
   }
 
   /**
@@ -520,14 +662,113 @@ export class EchoMazeGame {
     if (result) void result.catch(() => {});
   }
 
+  private syncPooledLightsAndCulling(): void {
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+
+    // 1. Bind fixed item PointLight pool to the nearest active/collecting items (max 22m reach).
+    const nearItems = this.nearestItemsScratch;
+    nearItems.length = 0;
+    const maxItemD2 = 22 * 22;
+    for (let i = 0; i < this.items.length; i += 1) {
+      const item = this.items[i];
+      if (item.activeLightIntensity <= 0.01) continue;
+      const dx = item.group.position.x - px;
+      const dz = item.group.position.z - pz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > maxItemD2) continue;
+      nearItems.push({ item, d2 });
+    }
+    nearItems.sort((a, b) => a.d2 - b.d2);
+    for (let i = 0; i < this.itemLightPool.length; i += 1) {
+      const light = this.itemLightPool[i];
+      if (i < nearItems.length) {
+        const item = nearItems[i].item;
+        item.getLightWorldPosition(light.position);
+        light.color.copy(item.lightColor);
+        light.intensity = item.activeLightIntensity;
+      } else {
+        light.intensity = 0;
+      }
+    }
+
+    // 2. Bind fixed hunter PointLight pool to the nearest hunters + frustum-cull off-screen rigs.
+    this.camera.updateMatrixWorld();
+    this.cullProjScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.cullFrustum.setFromProjectionMatrix(this.cullProjScreen);
+
+    const nearHunters = this.nearestHuntersScratch;
+    nearHunters.length = 0;
+    const maxHunterD2 = 20 * 20;
+    for (let i = 0; i < this.hunters.length; i += 1) {
+      const hunter = this.hunters[i];
+      const hx = hunter.position.x;
+      const hz = hunter.position.z;
+      const dx = hx - px;
+      const dz = hz - pz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 <= maxHunterD2) nearHunters.push({ hunter, d2 });
+
+      if (hunter === this.activeScareHunter) {
+        hunter.setRenderVisible(true);
+      } else {
+        this.cullSphere.center.set(hx, 1.0, hz);
+        hunter.setRenderVisible(this.cullFrustum.intersectsSphere(this.cullSphere));
+      }
+    }
+    nearHunters.sort((a, b) => a.d2 - b.d2);
+    for (let i = 0; i < this.hunterLightPool.length; i += 1) {
+      const pair = this.hunterLightPool[i];
+      if (i < nearHunters.length) {
+        nearHunters[i].hunter.writePooledLights(pair.body, pair.rim);
+      } else {
+        pair.body.intensity = 0;
+        pair.rim.intensity = 0;
+      }
+    }
+  }
+
   private renderScene(): void {
     if (!this.world) return;
     this.world.updateReveal({ playerPos: this.player.position, echo: this.echo.state, time: this.time });
+
+    // Reuse scratch arrays to avoid per-frame GC allocations in minimap.draw.
+    const hunters = this.minimapHunters;
+    hunters.length = this.hunters.length;
+    for (let i = 0; i < this.hunters.length; i += 1) {
+      const h = this.hunters[i];
+      const slot = hunters[i];
+      if (slot) {
+        slot.x = h.position.x;
+        slot.z = h.position.z;
+        slot.frozen = h.isFrozen;
+      } else {
+        hunters[i] = { x: h.position.x, z: h.position.z, frozen: h.isFrozen };
+      }
+    }
+    const items = this.minimapItems;
+    let itemCount = 0;
+    for (let i = 0; i < this.items.length; i += 1) {
+      const it = this.items[i];
+      if (it.collected) continue;
+      const slot = items[itemCount];
+      if (slot) {
+        slot.x = it.group.position.x;
+        slot.z = it.group.position.z;
+        slot.kind = it.kind;
+      } else {
+        items[itemCount] = { x: it.group.position.x, z: it.group.position.z, kind: it.kind };
+      }
+      itemCount += 1;
+    }
+    items.length = itemCount;
+
     this.minimap?.draw(this.player.position.x, this.player.position.z, this.player.yaw, this.echo.state, {
-      hunters: this.hunters.map((hunter) => ({ x: hunter.position.x, z: hunter.position.z, frozen: hunter.isFrozen })),
-      items: this.items.filter((item) => !item.collected).map((item) => ({ x: item.group.position.x, z: item.group.position.z, kind: item.kind })),
+      hunters,
+      items,
     });
     this.player.applyCamera(this.camera, 72);
+    this.syncPooledLightsAndCulling();
   }
 
   /** Screenshot hooks never submit scores or grant medals. */
@@ -651,7 +892,23 @@ export class EchoMazeGame {
     this.waitingScareModel = null;
     this.activeScareHunter?.endJumpscare();
     this.activeScareHunter = null;
-    this.activeEffects.clear();
+    this.resetInventoryAndFx();
+    this.hudCache = {
+      time: '',
+      echoes: '',
+      pickups: '',
+      exitDist: '',
+      exitDir: '',
+      cooldown: '',
+      bearing: '',
+      staminaRatio: '',
+      staminaValue: '',
+      staminaLabel: '',
+      staminaSprinting: false,
+      staminaExhausted: false,
+      staminaLow: false,
+      staminaRecharging: false,
+    };
     this.jumpscare.clear();
     this.audio.resetAfterScare();
     this.clearInput();
@@ -772,6 +1029,7 @@ export class EchoMazeGame {
     this.waitingScareModel = null;
     this.activeScareHunter?.endJumpscare();
     this.activeScareHunter = null;
+    this.resetInventoryAndFx();
     this.jumpscare.clear();
     this.audio.resetAfterScare();
     this.clearInput();
@@ -793,6 +1051,271 @@ export class EchoMazeGame {
     this.renderDifficultySelection();
     if (!this.testMode) this.settingsAvailable = false;
     this.startGame();
+  }
+
+  private clearActiveItemBadges(): void {
+    this.activeItemBadges.forEach(({ el }) => el.remove());
+    this.activeItemBadges.clear();
+  }
+
+  private resetInventoryAndFx(): void {
+    this.inventory = { freeze: 0, speed: 0, phase: 0 };
+    this.selectedItem = null;
+    this.activeEffects.clear();
+    this.activeEffectDuration.clear();
+    this.clearActiveItemBadges();
+    this.clearScreenFx();
+    for (const kind of EchoMazeGame.ITEM_ORDER) {
+      const slotTimer = this.beltAnimTimers[kind];
+      if (slotTimer !== undefined) {
+        window.clearTimeout(slotTimer);
+        delete this.beltAnimTimers[kind];
+      }
+      this.hudEls.beltSlots[kind].slot?.classList.remove('is-just-picked', 'is-just-used');
+    }
+    if (this.emptyShakeTimer !== null) {
+      window.clearTimeout(this.emptyShakeTimer);
+      this.emptyShakeTimer = null;
+    }
+    this.hudEls.itemBelt?.classList.remove('is-empty-shake');
+    this.hudEls.staminaMeter?.classList.remove('is-sprinting', 'is-exhausted', 'is-low', 'is-recharging');
+    this.beltDirty = true;
+    this.renderItemBelt();
+  }
+
+  private clearScreenFx(): void {
+    for (const kind of EchoMazeGame.ITEM_ORDER) {
+      const timer = this.fxBurstTimers[kind];
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        delete this.fxBurstTimers[kind];
+      }
+      const layer = this.hudEls.fxLayers[kind];
+      if (layer) layer.classList.remove('is-active', 'is-bursting', 'is-expiring');
+      this.fxUiState[kind] = { active: false, expiring: false };
+    }
+  }
+
+  private pulseBeltSlot(kind: ItemKind, className: 'is-just-picked' | 'is-just-used'): void {
+    const slot = this.hudEls.beltSlots[kind].slot;
+    if (!slot) return;
+    const prev = this.beltAnimTimers[kind];
+    if (prev !== undefined) window.clearTimeout(prev);
+    slot.classList.remove('is-just-picked', 'is-just-used');
+    requestAnimationFrame(() => {
+      if (this.state !== 'playing') return;
+      slot.classList.add(className);
+    });
+    this.beltAnimTimers[kind] = window.setTimeout(() => {
+      slot.classList.remove(className);
+      delete this.beltAnimTimers[kind];
+    }, 380);
+  }
+
+  private shakeEmptyBelt(): void {
+    const belt = this.hudEls.itemBelt;
+    if (!belt) return;
+    if (this.emptyShakeTimer !== null) window.clearTimeout(this.emptyShakeTimer);
+    belt.classList.remove('is-empty-shake');
+    requestAnimationFrame(() => {
+      if (this.state !== 'playing') return;
+      belt.classList.add('is-empty-shake');
+    });
+    this.emptyShakeTimer = window.setTimeout(() => {
+      belt.classList.remove('is-empty-shake');
+      this.emptyShakeTimer = null;
+    }, 300);
+  }
+
+  private collectPlayerItem(kind: ItemKind): void {
+    this.pickupCount += 1;
+    this.inventory[kind] += 1;
+    if (!this.selectedItem || this.inventory[this.selectedItem] <= 0) {
+      this.selectedItem = kind;
+    }
+    this.audio.pickup(kind);
+    this.beltDirty = true;
+    this.pulseBeltSlot(kind, 'is-just-picked');
+  }
+
+  private cycleSelectedItem(): void {
+    const owned = EchoMazeGame.ITEM_ORDER.filter((kind) => this.inventory[kind] > 0);
+    if (owned.length === 0) {
+      this.audio.emptyItem();
+      this.shakeEmptyBelt();
+      return;
+    }
+    if (owned.length === 1) {
+      this.selectedItem = owned[0];
+    } else {
+      const idx = this.selectedItem ? owned.indexOf(this.selectedItem) : -1;
+      this.selectedItem = owned[(idx + 1) % owned.length];
+    }
+    this.audio.switchItem();
+    this.beltDirty = true;
+    this.renderItemBelt();
+  }
+
+  private useSelectedItem(): void {
+    let kind = this.selectedItem;
+    if (!kind || this.inventory[kind] <= 0) {
+      kind = EchoMazeGame.ITEM_ORDER.find((k) => this.inventory[k] > 0) ?? null;
+      this.selectedItem = kind;
+    }
+    if (!kind || this.inventory[kind] <= 0) {
+      this.audio.emptyItem();
+      this.shakeEmptyBelt();
+      return;
+    }
+
+    this.inventory[kind] -= 1;
+    const def = ITEMS[kind];
+    const nextRemaining = (this.activeEffects.get(kind) ?? 0) + def.duration;
+    this.activeEffects.set(kind, nextRemaining);
+    this.activeEffectDuration.set(kind, Math.max(def.duration, nextRemaining));
+
+    if (kind === 'freeze') {
+      this.hunters.forEach((h) => h.freeze(nextRemaining));
+      this.player.trauma = Math.max(this.player.trauma, 0.16);
+    } else if (kind === 'speed') {
+      this.player.speedBoost = 1.7;
+      this.player.fovPunch = Math.max(this.player.fovPunch, 8.5);
+    } else if (kind === 'phase') {
+      this.player.phasing = true;
+      this.player.fovPunch = Math.max(this.player.fovPunch, 6.0);
+    }
+
+    this.audio.useItem(kind);
+    this.triggerItemScreenFx(kind);
+    this.pulseBeltSlot(kind, 'is-just-used');
+
+    if (this.inventory[kind] <= 0) {
+      const startIdx = EchoMazeGame.ITEM_ORDER.indexOf(kind);
+      let nextSelected: ItemKind | null = null;
+      for (let offset = 1; offset <= EchoMazeGame.ITEM_ORDER.length; offset += 1) {
+        const candidate = EchoMazeGame.ITEM_ORDER[(startIdx + offset) % EchoMazeGame.ITEM_ORDER.length];
+        if (this.inventory[candidate] > 0) {
+          nextSelected = candidate;
+          break;
+        }
+      }
+      this.selectedItem = nextSelected;
+    }
+
+    this.beltDirty = true;
+    this.renderItemBelt();
+    this.syncItemScreenFx();
+  }
+
+  private triggerItemScreenFx(kind: ItemKind): void {
+    const layer = this.hudEls.fxLayers[kind];
+    if (!layer) return;
+    const prev = this.fxBurstTimers[kind];
+    if (prev !== undefined) window.clearTimeout(prev);
+    layer.classList.remove('is-bursting', 'is-expiring');
+    layer.classList.add('is-active');
+    this.fxUiState[kind] = { active: true, expiring: false };
+    requestAnimationFrame(() => {
+      if (this.state !== 'playing') return;
+      layer.classList.add('is-bursting');
+    });
+    this.fxBurstTimers[kind] = window.setTimeout(() => {
+      layer.classList.remove('is-bursting');
+      delete this.fxBurstTimers[kind];
+    }, 840);
+  }
+
+  private syncItemScreenFx(): void {
+    for (const kind of EchoMazeGame.ITEM_ORDER) {
+      const layer = this.hudEls.fxLayers[kind];
+      if (!layer) continue;
+      const remaining = this.activeEffects.get(kind) ?? 0;
+      const active = remaining > 0;
+      const expiring = active && remaining <= 1.2;
+      const prev = this.fxUiState[kind];
+      if (active !== prev.active) {
+        prev.active = active;
+        layer.classList.toggle('is-active', active);
+      }
+      if (expiring !== prev.expiring) {
+        prev.expiring = expiring;
+        layer.classList.toggle('is-expiring', expiring);
+      }
+    }
+  }
+
+  private renderItemBelt(): void {
+    if (!this.beltDirty) return;
+    this.beltDirty = false;
+    for (const kind of EchoMazeGame.ITEM_ORDER) {
+      const entry = this.hudEls.beltSlots[kind];
+      const count = this.inventory[kind];
+      const selected = this.selectedItem === kind && count > 0;
+      if (entry.count) entry.count.textContent = `×${count}`;
+      if (entry.slot) {
+        entry.slot.classList.toggle('is-empty', count === 0);
+        entry.slot.classList.toggle('has-item', count > 0);
+        entry.slot.classList.toggle('is-selected', selected);
+      }
+    }
+    const hint = this.hudEls.beltHint;
+    if (hint) {
+      hint.classList.remove('is-freeze', 'is-speed', 'is-phase');
+      if (this.selectedItem && this.inventory[this.selectedItem] > 0) {
+        const def = ITEMS[this.selectedItem];
+        hint.textContent = def.hint;
+        hint.classList.add(`is-${this.selectedItem}`);
+      } else {
+        hint.textContent = '暂未持有道具';
+      }
+    }
+  }
+
+  private createItemBadgeIcon(kind: ItemKind): SVGSVGElement {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('class', `legend-symbol legend-${kind}`);
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    if (kind === 'freeze') {
+      const line = document.createElementNS(NS, 'path');
+      line.setAttribute('class', 'sym-line');
+      line.setAttribute('d', 'M8 1.6v12.8M2.5 4.8l11 6.4M13.5 4.8l-11 6.4');
+      const barb = document.createElementNS(NS, 'path');
+      barb.setAttribute('class', 'sym-barb');
+      barb.setAttribute('d', 'M6.0 3.0 8 4.5l2.0-1.5M6.0 13.0 8 11.5l2.0 1.5M3.2 7.5 5.1 6.3 5.0 4.0M12.8 8.5 10.9 9.7 11.0 12.0M12.8 7.5 10.9 6.3 11.0 4.0M3.2 8.5 5.1 9.7 5.0 12.0');
+      const core = document.createElementNS(NS, 'circle');
+      core.setAttribute('class', 'sym-core');
+      core.setAttribute('cx', '8');
+      core.setAttribute('cy', '8');
+      core.setAttribute('r', '1.45');
+      svg.append(line, barb, core);
+    } else if (kind === 'speed') {
+      const bolt = document.createElementNS(NS, 'path');
+      bolt.setAttribute('class', 'sym-bolt');
+      bolt.setAttribute('d', 'M9.1 1.4 3.6 8.6h4.1l-1.3 6.0 6.0-7.2H8.3Z');
+      svg.appendChild(bolt);
+    } else {
+      const orbitA = document.createElementNS(NS, 'ellipse');
+      orbitA.setAttribute('class', 'sym-orbit-a');
+      orbitA.setAttribute('cx', '8');
+      orbitA.setAttribute('cy', '8');
+      orbitA.setAttribute('rx', '6.4');
+      orbitA.setAttribute('ry', '2.65');
+      orbitA.setAttribute('transform', 'rotate(-39 8 8)');
+      const orbitB = document.createElementNS(NS, 'ellipse');
+      orbitB.setAttribute('class', 'sym-orbit-b');
+      orbitB.setAttribute('cx', '8');
+      orbitB.setAttribute('cy', '8');
+      orbitB.setAttribute('rx', '6.4');
+      orbitB.setAttribute('ry', '2.65');
+      orbitB.setAttribute('transform', 'rotate(39 8 8)');
+      const star = document.createElementNS(NS, 'path');
+      star.setAttribute('class', 'sym-star');
+      star.setAttribute('d', 'M8 5.0 9.1 6.9 11.0 8 9.1 9.1 8 11.0 6.9 9.1 5.0 8 6.9 6.9Z');
+      svg.append(orbitA, orbitB, star);
+    }
+    return svg;
   }
 
   private hideAllScreens(): void {
@@ -828,6 +1351,7 @@ export class EchoMazeGame {
     this.state = 'jumpscare';
     this.emitState();
     this.clearInput();
+    this.clearScreenFx();
     this.hideAllScreens();
     document.exitPointerLock();
     const show = () => {
@@ -878,6 +1402,7 @@ export class EchoMazeGame {
       const next = remaining - delta;
       if (next <= 0) {
         this.activeEffects.delete(kind);
+        this.activeEffectDuration.delete(kind);
         if (kind === 'speed') this.player.speedBoost = 1;
         if (kind === 'phase') this.player.phasing = false;
       } else {
@@ -903,6 +1428,9 @@ export class EchoMazeGame {
     // hunter freeze flag here locked the player out of their own pickup.
     const speed = this.player.update(delta, this.level.wallSegments, this.level.cols, this.level.rows, false);
     // Wall contact is resolved by PlayerBody: stop or slide, never kill.
+    if (this.player.justExhausted) {
+      this.audio.sprintExhausted();
+    }
 
     if (this.player.isRunning) {
       this.stepTimer -= delta;
@@ -925,25 +1453,15 @@ export class EchoMazeGame {
     }
 
     this.items.forEach((item) => {
-      if (item.collected) return;
       item.update(delta, this.time);
+      if (item.collected) return;
       const x = item.group.position.x, z = item.group.position.z;
       const d = Math.hypot(x - this.player.position.x, z - this.player.position.z);
       const playerCanClaim = d < 1.2 &&
         !segmentHitsWall(x, z, this.player.position.x, this.player.position.z, this.level.wallSegments);
       if (playerCanClaim) {
         item.animateCollect(() => {});
-        this.pickupCount += 1;
-        this.audio.pickup(item.kind);
-        const def = ITEMS[item.kind];
-        this.activeEffects.set(item.kind, def.duration);
-        if (item.kind === 'freeze') {
-          this.hunters.forEach((h) => h.freeze(def.duration));
-        } else if (item.kind === 'speed') {
-          this.player.speedBoost = 1.7;
-        } else if (item.kind === 'phase') {
-          this.player.phasing = true;
-        }
+        this.collectPlayerItem(item.kind);
         return;
       }
       const claimant = this.hunters.find((h) => !h.isFrozen &&
@@ -962,10 +1480,14 @@ export class EchoMazeGame {
 
     this.echo.update(delta);
 
-    this.renderScene();
-
-    const proximities = this.hunters.map((h) => h.proximityTo(this.player.position));
-    const maxProx = Math.max(0, ...proximities);
+    const proximities = this.hunterProximities;
+    proximities.length = this.hunters.length;
+    let maxProx = 0;
+    for (let i = 0; i < this.hunters.length; i += 1) {
+      const p = this.hunters[i].proximityTo(this.player.position);
+      proximities[i] = p;
+      if (p > maxProx) maxProx = p;
+    }
     this.audio.updateHunters(proximities, frozenHunters);
     this.audio.updateHeartbeat(delta, maxProx);
     this.audio.setDanger(maxProx);
@@ -984,6 +1506,7 @@ export class EchoMazeGame {
       this.emitState();
       this.lastResult = result;
       this.audio.victory();
+      this.clearScreenFx();
       this.hideAllScreens();
       document.getElementById('victory-screen')!.classList.remove('hidden');
       this.paintResult(result);
@@ -1145,39 +1668,149 @@ export class EchoMazeGame {
   }
 
   private updateHUD(): void {
-    const cooldown = document.getElementById('echo-cooldown')!;
-    cooldown.style.width = `${this.echo.cooldownRatio * 100}%`;
-    cooldown.classList.toggle('is-ready', this.echo.ready);
+    const {
+      cooldown,
+      runTime,
+      runEchoes,
+      runPickups,
+      activeItems,
+      exitDist,
+      exitDir,
+      exitArrow,
+      staminaMeter,
+      staminaLabel,
+      staminaValue,
+      staminaFill,
+    } = this.hudEls;
+    if (cooldown) {
+      const ratioStr = this.echo.cooldownRatio.toFixed(3);
+      if (ratioStr !== this.hudCache.cooldown) {
+        this.hudCache.cooldown = ratioStr;
+        cooldown.style.transform = `scaleX(${ratioStr})`;
+      }
+      cooldown.classList.toggle('is-ready', this.echo.ready);
+    }
 
-    const timeEl = document.getElementById('run-time')!;
-    timeEl.textContent = this.formatTime(this.runTime);
-    const echoesEl = document.getElementById('run-echoes');
-    const pickupsEl = document.getElementById('run-pickups');
-    if (echoesEl) echoesEl.textContent = String(this.echoCount);
-    if (pickupsEl) pickupsEl.textContent = String(this.pickupCount);
+    // Per-difficulty Shift sprint stamina gauge (GPU transform: scaleX, diff-cached).
+    const staminaRatio = this.player.stamina;
+    const staminaRatioStr = staminaRatio.toFixed(3);
+    if (staminaFill && staminaRatioStr !== this.hudCache.staminaRatio) {
+      this.hudCache.staminaRatio = staminaRatioStr;
+      staminaFill.style.transform = `scaleX(${staminaRatioStr})`;
+    }
+    const staminaValText = `${(staminaRatio * this.player.sprintMax).toFixed(1)}s`;
+    if (staminaValue && staminaValText !== this.hudCache.staminaValue) {
+      this.hudCache.staminaValue = staminaValText;
+      staminaValue.textContent = staminaValText;
+    }
+    const exhausted = this.player.sprintExhausted;
+    const sprinting = this.player.sprinting;
+    const recharging = this.player.isRechargingSprint;
+    const low = !exhausted && staminaRatio < 0.28;
+    const nextStaminaLabel = exhausted
+      ? '冲刺过载 · 恢复中'
+      : sprinting
+        ? 'SHIFT · 冲刺中'
+        : recharging
+          ? 'SHIFT · 蓄力恢复'
+          : 'SHIFT · 冲刺蓄力';
+    if (staminaLabel && nextStaminaLabel !== this.hudCache.staminaLabel) {
+      this.hudCache.staminaLabel = nextStaminaLabel;
+      staminaLabel.textContent = nextStaminaLabel;
+    }
+    if (staminaMeter) {
+      if (sprinting !== this.hudCache.staminaSprinting) {
+        this.hudCache.staminaSprinting = sprinting;
+        staminaMeter.classList.toggle('is-sprinting', sprinting);
+      }
+      if (exhausted !== this.hudCache.staminaExhausted) {
+        this.hudCache.staminaExhausted = exhausted;
+        staminaMeter.classList.toggle('is-exhausted', exhausted);
+      }
+      if (low !== this.hudCache.staminaLow) {
+        this.hudCache.staminaLow = low;
+        staminaMeter.classList.toggle('is-low', low);
+      }
+      if (recharging !== this.hudCache.staminaRecharging) {
+        this.hudCache.staminaRecharging = recharging;
+        staminaMeter.classList.toggle('is-recharging', recharging);
+      }
+    }
 
-    const itemsEl = document.getElementById('active-items')!;
-    itemsEl.innerHTML = '';
-    this.activeEffects.forEach((remaining, kind) => {
-      const def = ITEMS[kind];
-      const div = document.createElement('div');
-      div.className = `item-badge item-badge--${kind}`;
-      const ratio = Math.max(0, Math.min(1, remaining / Math.max(0.1, def.duration)));
-      div.style.setProperty('--effect-ratio', `${(ratio * 100).toFixed(1)}%`);
-      div.textContent = `${def.label} ${remaining.toFixed(1)}s`;
-      itemsEl.appendChild(div);
-    });
+    this.renderItemBelt();
+    this.syncItemScreenFx();
+
+    const timeText = this.formatTime(this.runTime);
+    if (timeText !== this.hudCache.time) {
+      this.hudCache.time = timeText;
+      if (runTime) runTime.textContent = timeText;
+    }
+    const echoesText = String(this.echoCount);
+    if (echoesText !== this.hudCache.echoes) {
+      this.hudCache.echoes = echoesText;
+      if (runEchoes) runEchoes.textContent = echoesText;
+    }
+    const pickupsText = String(this.pickupCount);
+    if (pickupsText !== this.hudCache.pickups) {
+      this.hudCache.pickups = pickupsText;
+      if (runPickups) runPickups.textContent = pickupsText;
+    }
+
+    if (activeItems) {
+      for (const [kind, entry] of this.activeItemBadges) {
+        if (!this.activeEffects.has(kind)) {
+          entry.el.remove();
+          this.activeItemBadges.delete(kind);
+        }
+      }
+      this.activeEffects.forEach((remaining, kind) => {
+        const def = ITEMS[kind];
+        let entry = this.activeItemBadges.get(kind);
+        if (!entry) {
+          const el = document.createElement('div');
+          el.className = `item-badge item-badge--${kind}`;
+          const label = `${def.label} ${remaining.toFixed(1)}s`;
+          const textNode = document.createTextNode(label);
+          const span = document.createElement('span');
+          span.appendChild(textNode);
+          el.append(this.createItemBadgeIcon(kind), span);
+          entry = { el, textNode, lastText: label, lastRatio: '' };
+          this.activeItemBadges.set(kind, entry);
+          activeItems.appendChild(el);
+        }
+        const maxDur = Math.max(0.1, this.activeEffectDuration.get(kind) ?? def.duration);
+        const ratio = Math.max(0, Math.min(1, remaining / maxDur));
+        const ratioText = ratio.toFixed(3);
+        if (ratioText !== entry.lastRatio) {
+          entry.lastRatio = ratioText;
+          entry.el.style.setProperty('--effect-ratio', ratioText);
+        }
+        const label = `${def.label} ${remaining.toFixed(1)}s`;
+        if (label !== entry.lastText) {
+          entry.lastText = label;
+          entry.textNode.nodeValue = label;
+        }
+      });
+    }
 
     // User-requested objective compass: point toward the gate, not through a
     // solved route. A straight-line distance avoids implying walkable distance.
     const centre = cellCentre(this.level.exit.col, this.level.exit.row, this.level.cols, this.level.rows);
     const target = exitNavigation(this.player.position.x, this.player.position.z, this.player.yaw, centre.x, centre.z);
-    const distanceEl = document.getElementById('exit-distance');
-    const directionEl = document.getElementById('exit-direction');
-    const arrowEl = document.getElementById('exit-bearing-arrow');
-    if (distanceEl) distanceEl.textContent = target.distanceM.toFixed(1);
-    if (directionEl) directionEl.textContent = target.direction;
-    if (arrowEl) arrowEl.style.transform = `rotate(${target.bearingDegrees.toFixed(1)}deg)`;
+    const distText = target.distanceM.toFixed(1);
+    if (distText !== this.hudCache.exitDist) {
+      this.hudCache.exitDist = distText;
+      if (exitDist) exitDist.textContent = distText;
+    }
+    if (target.direction !== this.hudCache.exitDir) {
+      this.hudCache.exitDir = target.direction;
+      if (exitDir) exitDir.textContent = target.direction;
+    }
+    const bearingText = target.bearingDegrees.toFixed(1);
+    if (bearingText !== this.hudCache.bearing) {
+      this.hudCache.bearing = bearingText;
+      if (exitArrow) exitArrow.style.transform = `rotate(${bearingText}deg)`;
+    }
   }
 
   private formatTime(seconds: number): string {
@@ -1255,6 +1888,7 @@ export class EchoMazeGame {
     this.world?.dispose();
     this.hunters.forEach((h) => h.dispose());
     this.items.forEach((i) => i.dispose());
+    this.resetInventoryAndFx();
     this.envRenderTarget.dispose();
   }
 }

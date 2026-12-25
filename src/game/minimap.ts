@@ -13,6 +13,11 @@ export const MINIMAP_RANGE_MULTIPLIER = 1.08;
 /** Off-radar directional item indicators appear up to this multiple of max echo range. */
 export const MINIMAP_ITEM_EDGE_MULTIPLIER = 1.85;
 
+const WALL_BUCKETS = 8;
+const WALL_BUCKET_STYLES: readonly string[] = Array.from({ length: WALL_BUCKETS }, (_, i) =>
+  `rgba(122,228,242,${((i + 1) / WALL_BUCKETS).toFixed(3)})`,
+);
+
 export interface MapMarker {
   kind: 'player' | 'hunter' | 'exit' | ItemKind;
   x: number;
@@ -44,6 +49,8 @@ export function projectMapMarker(
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
   private level: Level | null = null;
+  // Preallocated per-opacity coordinate buckets eliminate ~300-500 Canvas2D stroke() calls/frame.
+  private readonly wallBuckets: number[][] = Array.from({ length: WALL_BUCKETS }, () => []);
   lastDraw = {
     visibleFragments: 0,
     totalFragments: 0,
@@ -87,59 +94,203 @@ export class Minimap {
     ctx.restore();
   }
 
-  private drawItemGlyph(x: number, y: number, kind: ItemKind, size: number, alpha = 1): void {
+  /**
+   * Borderless high-contrast vector icon for each item (no outer ring/disc):
+   * - freeze: 6-point cryo snowflake crystal
+   * - speed:  sharp kinetic lightning bolt
+   * - phase:  dual intersecting quantum orbital rings + 4-point prism core
+   * Compactly scaled to fit cleanly inside corridor cells without obscuring walls.
+   */
+  private drawItemGlyph(x: number, y: number, kind: ItemKind, iconR: number, alpha = 1): void {
     const { ctx } = this;
-    const color = ITEMS[kind].color;
+    const tight = iconR <= 3.8;
+
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = 'rgba(5, 7, 12, 0.92)';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = size >= 3.1 ? 1.6 : 1.35;
-    ctx.beginPath();
+    ctx.translate(x, y);
+
     if (kind === 'freeze') {
-      ctx.rect(x - size, y - size, size * 2, size * 2);
+      // 6-point crystalline snowflake: slim dark edge + sky-blue axes + crisp tip barbs + frost core.
+      const strokeSnowflake = (): void => {
+        for (let i = 0; i < 3; i += 1) {
+          const a = (i * Math.PI) / 3 - Math.PI / 2;
+          const dx = Math.cos(a) * iconR;
+          const dy = Math.sin(a) * iconR;
+          ctx.beginPath();
+          ctx.moveTo(-dx, -dy);
+          ctx.lineTo(dx, dy);
+          ctx.stroke();
+        }
+      };
+      const strokeBarbs = (): void => {
+        const stem = iconR * 0.54;
+        const tip = iconR * 0.90;
+        const spread = 0.46;
+        for (let i = 0; i < 6; i += 1) {
+          const a = (i * Math.PI) / 3 - Math.PI / 2;
+          const bx = Math.cos(a) * stem;
+          const by = Math.sin(a) * stem;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a - spread) * tip, Math.sin(a - spread) * tip);
+          ctx.lineTo(bx, by);
+          ctx.lineTo(Math.cos(a + spread) * tip, Math.sin(a + spread) * tip);
+          ctx.stroke();
+        }
+      };
+
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Razor-slim dark contour so adjacent walls stay visible.
+      ctx.strokeStyle = 'rgba(5, 7, 12, 0.88)';
+      ctx.lineWidth = tight ? 1.8 : 2.1;
+      strokeSnowflake();
+      ctx.lineWidth = tight ? 1.35 : 1.55;
+      strokeBarbs();
+
+      // Luminous ice-cyan crystal strokes.
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = tight ? 1.0 : 1.15;
+      strokeSnowflake();
+      ctx.strokeStyle = '#BAE6FD';
+      ctx.lineWidth = tight ? 0.72 : 0.82;
+      strokeBarbs();
+
+      // Frost-white core glint.
+      ctx.fillStyle = '#F0F9FF';
+      ctx.beginPath();
+      ctx.arc(0, 0, tight ? 0.85 : 1.0, 0, Math.PI * 2);
+      ctx.fill();
     } else if (kind === 'speed') {
-      ctx.moveTo(x, y - size * 1.25);
-      ctx.lineTo(x + size * 1.12, y + size * 0.95);
-      ctx.lineTo(x - size * 1.12, y + size * 0.95);
+      // Pure borderless kinetic lightning bolt with slim dark edge.
+      const s = iconR * 1.08;
+      ctx.beginPath();
+      ctx.moveTo(0.18 * s, -0.98 * s);
+      ctx.lineTo(-0.66 * s, 0.10 * s);
+      ctx.lineTo(-0.04 * s, 0.10 * s);
+      ctx.lineTo(-0.24 * s, 0.98 * s);
+      ctx.lineTo(0.68 * s, -0.14 * s);
+      ctx.lineTo(0.06 * s, -0.14 * s);
       ctx.closePath();
+
+      ctx.strokeStyle = 'rgba(5, 7, 12, 0.90)';
+      ctx.lineWidth = tight ? 1.5 : 1.8;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      ctx.fillStyle = '#FDE68A';
+      ctx.fill();
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = tight ? 0.6 : 0.7;
+      ctx.stroke();
     } else {
-      ctx.moveTo(x, y - size * 1.15);
-      ctx.lineTo(x + size * 1.15, y);
-      ctx.lineTo(x, y + size * 1.15);
-      ctx.lineTo(x - size * 1.15, y);
+      // Pure borderless quantum phase portal: dual crossed orbital rings + 4-point amethyst prism star.
+      const rx = iconR * 1.02;
+      const ry = iconR * 0.43;
+
+      const drawOrbit = (angle: number, color: string, width: number): void => {
+        ctx.save();
+        ctx.rotate(angle);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      const darkW = tight ? 1.65 : 1.95;
+      drawOrbit(-0.68, 'rgba(5, 7, 12, 0.88)', darkW);
+      drawOrbit(0.68, 'rgba(5, 7, 12, 0.88)', darkW);
+
+      const ringW = tight ? 0.88 : 1.02;
+      drawOrbit(-0.68, '#A78BFA', ringW);
+      drawOrbit(0.68, '#DDD6FE', ringW);
+
+      // Glowing 4-point amethyst prism star at center.
+      const rOuter = iconR * 0.46;
+      const rInner = iconR * 0.18;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i += 1) {
+        const r = i % 2 === 0 ? rOuter : rInner;
+        const a = (i * Math.PI) / 4;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
       ctx.closePath();
+      ctx.fillStyle = '#F5F3FF';
+      ctx.fill();
     }
-    ctx.fill();
-    ctx.stroke();
+
     ctx.restore();
   }
 
-  /** Crisp exit flag with no opaque backing rectangle so wall grid stays unobstructed. */
-  private drawExitFlag(x: number, y: number, compact = false): void {
+  /**
+   * Open-frame golden extraction gate arch + floating beacon crystal (matches 3D exit-gate.glb).
+   * Compactly scaled with no opaque backing rectangle so the maze wall grid stays unobstructed.
+   */
+  private drawExitGate(x: number, y: number, scaleFactor: number): void {
     const { ctx } = this;
-    const s = compact ? 0.85 : 1;
     ctx.save();
     ctx.translate(x, y);
-    ctx.scale(s, s);
-    ctx.strokeStyle = '#F8FAFC';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(-4, 6);
-    ctx.lineTo(-4, -6);
+    ctx.scale(scaleFactor, scaleFactor);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const traceArch = (): void => {
+      ctx.beginPath();
+      ctx.moveTo(-4.8, 5.0);
+      ctx.lineTo(-4.8, -1.9);
+      ctx.lineTo(-2.4, -5.0);
+      ctx.lineTo(2.4, -5.0);
+      ctx.lineTo(4.8, -1.9);
+      ctx.lineTo(4.8, 5.0);
+      // Compact pylon base feet.
+      ctx.moveTo(-5.8, 5.0);
+      ctx.lineTo(-3.6, 5.0);
+      ctx.moveTo(3.6, 5.0);
+      ctx.lineTo(5.8, 5.0);
+    };
+
+    // Slim dark edge for contrast without carving out nearby wall lines.
+    traceArch();
+    ctx.strokeStyle = 'rgba(5, 7, 12, 0.88)';
+    ctx.lineWidth = 2.4;
     ctx.stroke();
-    ctx.fillStyle = '#F6B756';
+
+    // Warm golden extraction gate pylons & chamfered overhead arch.
+    traceArch();
+    ctx.strokeStyle = '#F6B756';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Bright crown highlight along the top bevel.
     ctx.beginPath();
-    ctx.moveTo(-3, -6);
-    ctx.lineTo(6, -6);
-    ctx.lineTo(3, -2);
-    ctx.lineTo(6, 1);
-    ctx.lineTo(-3, 1);
+    ctx.moveTo(-2.1, -5.0);
+    ctx.lineTo(2.1, -5.0);
+    ctx.strokeStyle = '#FEF3C7';
+    ctx.lineWidth = 0.95;
+    ctx.stroke();
+
+    // Floating 4-point golden beacon crystal inside the open doorway.
+    ctx.beginPath();
+    ctx.moveTo(0, -2.7);
+    ctx.lineTo(1.2, -0.4);
+    ctx.lineTo(2.9, 0.5);
+    ctx.lineTo(1.2, 1.4);
+    ctx.lineTo(0, 3.6);
+    ctx.lineTo(-1.2, 1.4);
+    ctx.lineTo(-2.9, 0.5);
+    ctx.lineTo(-1.2, -0.4);
     ctx.closePath();
+    ctx.fillStyle = '#FFFBEB';
     ctx.fill();
-    ctx.strokeStyle = '#F8FAFC';
+    ctx.strokeStyle = '#F59E0B';
     ctx.lineWidth = 0.65;
     ctx.stroke();
+
     ctx.restore();
   }
 
@@ -201,30 +352,55 @@ export class Minimap {
     ctx.lineWidth = 1.6;
     ctx.lineCap = 'round';
     const cullRange = viewRange + 2;
+    const buckets = this.wallBuckets;
+    for (let b = 0; b < WALL_BUCKETS; b += 1) buckets[b].length = 0;
+
     for (const seg of level.wallSegments) {
       const count = Math.ceil((seg.end - seg.start) / 0.45);
+      // Fast segment-level AABB cull skips distant wall segments entirely while keeping exact counts.
+      const along = seg.axis === 'x' ? px : pz;
+      const normal = seg.axis === 'x' ? pz : px;
+      const da = Math.max(seg.start - along, 0, along - seg.end);
+      const dn = Math.abs(normal - seg.fixed);
+      if (Math.hypot(da, dn) > cullRange) {
+        totalFragments += count;
+        continue;
+      }
+      const span = seg.end - seg.start;
+      const isX = seg.axis === 'x';
       for (let i = 0; i < count; i += 1) {
-        const a = seg.start + (seg.end - seg.start) * i / count;
-        const b = seg.start + (seg.end - seg.start) * (i + 1) / count;
-        const x = seg.axis === 'x' ? (a + b) / 2 : seg.fixed;
-        const z = seg.axis === 'x' ? seg.fixed : (a + b) / 2;
+        const a = seg.start + (span * i) / count;
+        const b = seg.start + (span * (i + 1)) / count;
+        const x = isX ? (a + b) * 0.5 : seg.fixed;
+        const z = isX ? seg.fixed : (a + b) * 0.5;
         totalFragments += 1;
         if (Math.hypot(x - px, z - pz) > cullRange) continue;
         const light = visibilityAt(x, z, px, pz, reveal);
         if (light <= 0.01) continue;
         visibleFragments += 1;
-        ctx.strokeStyle = `rgba(122,228,242,${Math.min(1, light * 1.35)})`;
-        ctx.beginPath();
-        ctx.moveTo(
-          (seg.axis === 'x' ? a - px : seg.fixed - px) * scale,
-          (seg.axis === 'x' ? seg.fixed - pz : a - pz) * scale,
-        );
-        ctx.lineTo(
-          (seg.axis === 'x' ? b - px : seg.fixed - px) * scale,
-          (seg.axis === 'x' ? seg.fixed - pz : b - pz) * scale,
-        );
-        ctx.stroke();
+        const alpha = Math.min(1, light * 1.35);
+        const bucketIdx = Math.min(WALL_BUCKETS - 1, Math.max(0, Math.floor(alpha * WALL_BUCKETS)));
+        const coords = buckets[bucketIdx];
+        if (isX) {
+          const sy = (seg.fixed - pz) * scale;
+          coords.push((a - px) * scale, sy, (b - px) * scale, sy);
+        } else {
+          const sx = (seg.fixed - px) * scale;
+          coords.push(sx, (a - pz) * scale, sx, (b - pz) * scale);
+        }
       }
+    }
+
+    for (let b = 0; b < WALL_BUCKETS; b += 1) {
+      const coords = buckets[b];
+      if (coords.length === 0) continue;
+      ctx.strokeStyle = WALL_BUCKET_STYLES[b];
+      ctx.beginPath();
+      for (let i = 0; i < coords.length; i += 4) {
+        ctx.moveTo(coords[i], coords[i + 1]);
+        ctx.lineTo(coords[i + 2], coords[i + 3]);
+      }
+      ctx.stroke();
     }
     if (reveal.active && reveal.elapsed * ECHO_SPEED <= reveal.range) {
       const ox = (reveal.originX - px) * scale;
@@ -269,6 +445,18 @@ export class Minimap {
 
     const markers: MapMarker[] = [];
 
+    // Scale marker footprints cleanly to corridor width & radar radius so icons stay
+    // crisp inside cells and never blot out surrounding maze walls (desktop & mobile).
+    const cellPx = CELL * scale;
+    const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+    const uiScale = clamp(radarRadius / 92, 0.64, 1);
+    const itemIconR = clamp(cellPx * 0.42, 3.2, 4.3);
+    const edgeItemIconR = clamp(radarRadius * 0.039, 3.0, 3.6);
+    const exitScale = clamp(cellPx * 0.072, 0.54, 0.72);
+    const edgeExitScale = clamp(radarRadius * 0.0065, 0.48, 0.60);
+    const hunterR = clamp(cellPx * 0.30, 2.3, 3.0);
+    const edgeHunterR = clamp(radarRadius * 0.025, 1.9, 2.3);
+
     // 1. Out-of-range hunters render as compact attenuated edge blips.
     const inRangeHunters: Array<{ x: number; z: number; frozen: boolean; rx: number; ry: number; worldDist: number }> = [];
     for (const hunter of entities.hunters) {
@@ -286,16 +474,16 @@ export class Minimap {
       ctx.globalAlpha = alpha;
       ctx.fillStyle = '#F5C528';
       ctx.strokeStyle = '#05070C';
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.0;
       ctx.beginPath();
-      ctx.arc(sx, sy, 2.7, 0, Math.PI * 2);
+      ctx.arc(sx, sy, edgeHunterR, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       if (hunter.frozen) {
         ctx.strokeStyle = '#7DD3FC';
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 0.9;
         ctx.beginPath();
-        ctx.arc(sx, sy, 4.6, 0, Math.PI * 2);
+        ctx.arc(sx, sy, edgeHunterR + 1.4, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
@@ -305,15 +493,15 @@ export class Minimap {
       });
     }
 
-    // 2. Items: full glyphs inside circle; protruding directional edge pointers within itemEdgeRange.
+    // 2. Items: compact borderless glyphs inside corridors; protruding rim pointer + compact glyph within itemEdgeRange.
     const edgeItems: Array<{ kind: ItemKind; x: number; z: number; angle: number; worldDist: number }> = [];
     for (const item of entities.items) {
       const { rx, ry, worldDist } = rotateOffset(item.x, item.z);
       if (worldDist <= viewRange) {
-        const projected = projectMapMarker(item.x, item.z, px, pz, yaw, scale, radarRadius - 6);
+        const projected = projectMapMarker(item.x, item.z, px, pz, yaw, scale, radarRadius - itemIconR - 2);
         const sx = cx + projected.x;
         const sy = cy + projected.y;
-        this.drawItemGlyph(sx, sy, item.kind, 3.5, 1);
+        this.drawItemGlyph(sx, sy, item.kind, itemIconR, 1);
         markers.push({
           kind: item.kind, x: item.x, z: item.z,
           screenX: sx, screenY: sy, clamped: false, distance: worldDist, edgeIndicator: false,
@@ -325,17 +513,27 @@ export class Minimap {
 
     // Draw farthest off-radar items first so closer items sit cleanly on top.
     edgeItems.sort((a, b) => b.worldDist - a.worldDist);
-    const pointerInner = bleed >= 6 ? radarRadius + 1.5 : radarRadius - 7;
-    const itemPointerOuter = bleed >= 6 ? radarRadius + Math.min(9.5, bleed - 1.5) : radarRadius - 1;
+    const pointerInner = bleed >= 6 ? radarRadius + 1.5 : radarRadius - 6.5;
+    const itemPointerOuter = bleed >= 6 ? radarRadius + Math.min(8.5, bleed - 1.5) : radarRadius - 1;
     for (const item of edgeItems) {
       const prox = Math.max(0, Math.min(1, 1 - (item.worldDist - viewRange) / Math.max(1, itemEdgeRange - viewRange)));
-      const alpha = 0.52 + 0.48 * prox;
+      const alpha = 0.62 + 0.38 * prox;
       const color = ITEMS[item.kind].color;
-      this.drawRimPointer(cx, cy, item.angle, pointerInner, itemPointerOuter, 4, color, '#05070C', alpha);
-      const glyphR = bleed >= 6 ? radarRadius - 6.5 : radarRadius - 12;
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, cy, radarRadius - 0.5, item.angle - 0.085, item.angle + 0.085);
+      ctx.stroke();
+      ctx.restore();
+
+      this.drawRimPointer(cx, cy, item.angle, pointerInner, itemPointerOuter, 3.2 * uiScale, color, '#05070C', alpha);
+      const glyphR = bleed >= 6 ? radarRadius - (edgeItemIconR + 3.0) : radarRadius - (edgeItemIconR + 7.5);
       const gx = cx + Math.cos(item.angle) * glyphR;
       const gy = cy + Math.sin(item.angle) * glyphR;
-      this.drawItemGlyph(gx, gy, item.kind, 2.6, alpha);
+      this.drawItemGlyph(gx, gy, item.kind, edgeItemIconR, alpha);
       markers.push({
         kind: item.kind, x: item.x, z: item.z,
         screenX: cx + Math.cos(item.angle) * radarRadius,
@@ -344,23 +542,23 @@ export class Minimap {
       });
     }
 
-    // 3. In-range hunters (high-contrast active threats inside circle).
+    // 3. In-range hunters (high-contrast active threats inside corridors).
     for (const hunter of inRangeHunters) {
-      const projected = projectMapMarker(hunter.x, hunter.z, px, pz, yaw, scale, radarRadius - 5);
+      const projected = projectMapMarker(hunter.x, hunter.z, px, pz, yaw, scale, radarRadius - hunterR - 2);
       const sx = cx + projected.x;
       const sy = cy + projected.y;
       ctx.fillStyle = '#F5C528';
       ctx.strokeStyle = '#05070C';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.arc(sx, sy, 3.9, 0, Math.PI * 2);
+      ctx.arc(sx, sy, hunterR, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       if (hunter.frozen) {
         ctx.strokeStyle = '#7DD3FC';
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.0;
         ctx.beginPath();
-        ctx.arc(sx, sy, 6.2, 0, Math.PI * 2);
+        ctx.arc(sx, sy, hunterR + 1.6, 0, Math.PI * 2);
         ctx.stroke();
       }
       markers.push({
@@ -374,33 +572,33 @@ export class Minimap {
     const ez = (level.exit.row - (level.rows - 1) / 2) * CELL;
     const exitVec = rotateOffset(ex, ez);
     if (exitVec.worldDist <= viewRange) {
-      const projected = projectMapMarker(ex, ez, px, pz, yaw, scale, radarRadius - 8);
+      const projected = projectMapMarker(ex, ez, px, pz, yaw, scale, radarRadius - 6);
       const sx = cx + projected.x;
       const sy = cy + projected.y;
-      this.drawExitFlag(sx, sy, false);
+      this.drawExitGate(sx, sy, exitScale);
       markers.push({
         kind: 'exit', x: ex, z: ez,
         screenX: sx, screenY: sy, clamped: false, distance: exitVec.worldDist, edgeIndicator: false,
       });
     } else {
       const angle = Math.atan2(exitVec.ry, exitVec.rx);
-      const exitInner = bleed >= 6 ? radarRadius + 1.5 : radarRadius - 9;
-      const exitOuter = bleed >= 6 ? radarRadius + Math.min(11, bleed - 0.5) : radarRadius - 1;
+      const exitInner = bleed >= 6 ? radarRadius + 1.5 : radarRadius - 8;
+      const exitOuter = bleed >= 6 ? radarRadius + Math.min(10, bleed - 0.5) : radarRadius - 1;
       // Golden highlight arc right on the circular edge marking exit bearing.
       ctx.save();
       ctx.strokeStyle = 'rgba(246, 183, 86, 0.88)';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.0;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(cx, cy, radarRadius - 0.5, angle - 0.16, angle + 0.16);
+      ctx.arc(cx, cy, radarRadius - 0.5, angle - 0.14, angle + 0.14);
       ctx.stroke();
       ctx.restore();
 
-      this.drawRimPointer(cx, cy, angle, exitInner, exitOuter, 5.2, '#F6B756', '#05070C', 1);
-      const flagR = bleed >= 6 ? radarRadius - 9.5 : radarRadius - 15;
-      const fx = cx + Math.cos(angle) * flagR;
-      const fy = cy + Math.sin(angle) * flagR;
-      this.drawExitFlag(fx, fy, true);
+      this.drawRimPointer(cx, cy, angle, exitInner, exitOuter, 4.3 * uiScale, '#F6B756', '#05070C', 1);
+      const gateR = bleed >= 6 ? radarRadius - (edgeExitScale * 5.2 + 3.2) : radarRadius - 11.5;
+      const fx = cx + Math.cos(angle) * gateR;
+      const fy = cy + Math.sin(angle) * gateR;
+      this.drawExitGate(fx, fy, edgeExitScale);
       markers.push({
         kind: 'exit', x: ex, z: ez,
         screenX: cx + Math.cos(angle) * radarRadius,
@@ -409,19 +607,20 @@ export class Minimap {
       });
     }
 
-    // 5. Player chevron at center.
+    // 5. Player chevron at center (proportioned to corridor cell).
     markers.push({
       kind: 'player', x: px, z: pz,
       screenX: cx, screenY: cy, clamped: false, distance: 0, edgeIndicator: false,
     });
+    const pScale = clamp(cellPx * 0.088, 0.62, 0.84);
     ctx.fillStyle = '#38E8D6';
     ctx.strokeStyle = '#05070C';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 7);
-    ctx.lineTo(cx + 5, cy + 5);
-    ctx.lineTo(cx, cy + 2);
-    ctx.lineTo(cx - 5, cy + 5);
+    ctx.moveTo(cx, cy - 6.4 * pScale);
+    ctx.lineTo(cx + 4.6 * pScale, cy + 4.6 * pScale);
+    ctx.lineTo(cx, cy + 1.8 * pScale);
+    ctx.lineTo(cx - 4.6 * pScale, cy + 4.6 * pScale);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();

@@ -35,6 +35,10 @@ export interface DifficultyConfig {
   pulseRange: number;
   /** Seconds the revealed geometry stays faintly visible. */
   revealDuration: number;
+  /** Max continuous Shift sprint duration on a full bar, in seconds. */
+  sprintDuration: number;
+  /** Seconds required to recharge sprint bar from 0% to 100%. */
+  sprintRecovery: number;
   medal: string;
 }
 
@@ -72,6 +76,8 @@ export const DEFAULT_DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyConfi
     pulseCooldown: 1.5,
     pulseRange: 28,
     revealDuration: 3.0,
+    sprintDuration: 6.0,
+    sprintRecovery: 3.5,
     medal: '初入迷宫',
   },
   easy: {
@@ -93,6 +99,8 @@ export const DEFAULT_DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyConfi
     pulseCooldown: 2.5,
     pulseRange: 30,
     revealDuration: 2,
+    sprintDuration: 4.8,
+    sprintRecovery: 4.5,
     medal: '寻路者',
   },
   normal: {
@@ -114,6 +122,8 @@ export const DEFAULT_DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyConfi
     pulseCooldown: 2.7,
     pulseRange: 34,
     revealDuration: 2.0,
+    sprintDuration: 3.8,
+    sprintRecovery: 5.5,
     medal: '回声行者',
   },
   hard: {
@@ -135,6 +145,8 @@ export const DEFAULT_DIFFICULTIES: Readonly<Record<DifficultyId, DifficultyConfi
     pulseCooldown: 3.0,
     pulseRange: 36,
     revealDuration: 1.8,
+    sprintDuration: 3.0,
+    sprintRecovery: 6.5,
     medal: '虚空漫步者',
   },
 };

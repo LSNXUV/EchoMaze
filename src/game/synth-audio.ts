@@ -266,9 +266,10 @@ export class SynthAudio {
     const gain = ctx.createGain();
     gain.gain.value = opts.gain ?? 0.6;
 
+    let panner: StereoPannerNode | null = null;
     let tail: AudioNode = gain;
     if (opts.pan !== undefined && ctx.createStereoPanner) {
-      const panner = ctx.createStereoPanner();
+      panner = ctx.createStereoPanner();
       panner.pan.value = Math.max(-1, Math.min(1, opts.pan));
       gain.connect(panner);
       tail = panner;
@@ -276,11 +277,19 @@ export class SynthAudio {
 
     src.connect(gain);
     tail.connect(sfx);
+    let send: GainNode | null = null;
     if (this.reverb && (opts.reverb ?? 0) > 0) {
-      const send = ctx.createGain();
+      send = ctx.createGain();
       send.gain.value = opts.reverb!;
       tail.connect(send).connect(this.reverb);
     }
+
+    src.addEventListener('ended', () => {
+      src.disconnect();
+      gain.disconnect();
+      panner?.disconnect();
+      send?.disconnect();
+    }, { once: true });
 
     if (opts.scare) this.trackScareSource(src);
     src.start();
@@ -407,20 +416,160 @@ export class SynthAudio {
     this.playCue('echo');
   }
 
-  /** Item pickup: recorded coin/chime + a synthetic interval for identity. */
+  /** Item pickup: lighter stow chime when placing an item into the manual belt. */
   pickup(kind: ItemKind): void {
     if (!this.ctx || !this.started) return;
 
     if (kind === 'freeze') {
-      this.playSample('coin', { gain: 0.5, rate: 1.42, reverb: 0.55 });
-      this.playSample('page', { gain: 0.32, rate: 1.7, reverb: 0.4 });
+      this.playSample('coin', { gain: 0.44, rate: 1.42, reverb: 0.45 });
+      this.playSample('page', { gain: 0.24, rate: 1.65, reverb: 0.3 });
     } else if (kind === 'speed') {
-      this.playSample('coin', { gain: 0.52, rate: 1.15, reverb: 0.3 });
-      this.playSample('cloth', { gain: 0.4, rate: 1.5, reverb: 0.2 });
+      this.playSample('coin', { gain: 0.46, rate: 1.18, reverb: 0.25 });
+      this.playSample('cloth', { gain: 0.3, rate: 1.45, reverb: 0.18 });
     } else {
-      this.playSample('page', { gain: 0.42, rate: 0.9, reverb: 0.6 });
-      this.playSample('coin', { gain: 0.34, rate: 0.72, reverb: 0.5 });
+      this.playSample('page', { gain: 0.34, rate: 0.96, reverb: 0.48 });
+      this.playSample('coin', { gain: 0.32, rate: 0.78, reverb: 0.4 });
     }
+  }
+
+  /** Manual belt selection switch (Tab). */
+  switchItem(): void {
+    const ctx = this.ctx;
+    const sfx = this.sfxGain;
+    if (!ctx || !sfx || !this.started) return;
+    this.playSample('click', { gain: 0.26, rate: 1.28, reverb: 0.12 });
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, t);
+    osc.frequency.exponentialRampToValueAtTime(740, t + 0.042);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.06, t);
+    gain.gain.exponentialRampToValueAtTime(0.0004, t + 0.055);
+    osc.connect(gain).connect(sfx);
+    osc.addEventListener('ended', () => {
+      osc.disconnect();
+      gain.disconnect();
+    }, { once: true });
+    osc.start(t);
+    osc.stop(t + 0.06);
+  }
+
+  /** Dry mechanical click when pressing E with an empty belt. */
+  emptyItem(): void {
+    if (!this.ctx || !this.started) return;
+    this.playSample('click', { gain: 0.2, rate: 0.72, reverb: 0.08 });
+  }
+
+  /** Distinct cinematic activation cue when releasing an item manually with E. */
+  useItem(kind: ItemKind): void {
+    const ctx = this.ctx;
+    const sfx = this.sfxGain;
+    if (!ctx || !sfx || !this.started) return;
+    const t = ctx.currentTime;
+
+    if (kind === 'freeze') {
+      this.playSample('slice', { gain: 0.28, rate: 1.75, reverb: 0.65 });
+      this.playSample('page', { gain: 0.32, rate: 1.9, reverb: 0.55 });
+      // Deep cryo stasis lock + icy crystalline triad
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(118, t);
+      sub.frequency.exponentialRampToValueAtTime(42, t + 0.42);
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.24, t);
+      subGain.gain.exponentialRampToValueAtTime(0.0005, t + 0.46);
+      sub.connect(subGain).connect(sfx);
+      sub.addEventListener('ended', () => { sub.disconnect(); subGain.disconnect(); }, { once: true });
+      sub.start(t);
+      sub.stop(t + 0.48);
+
+      [1318, 988, 659].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        const start = t + i * 0.045;
+        osc.frequency.setValueAtTime(freq, start);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.94, start + 0.5);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(0.085, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0004, start + 0.54);
+        osc.connect(gain).connect(sfx);
+        if (this.reverb) gain.connect(this.reverb);
+        osc.addEventListener('ended', () => { osc.disconnect(); gain.disconnect(); }, { once: true });
+        osc.start(start);
+        osc.stop(start + 0.56);
+      });
+      return;
+    }
+
+    if (kind === 'speed') {
+      this.playSample('cloth', { gain: 0.48, rate: 1.75, reverb: 0.35 });
+      this.playSample('latch', { gain: 0.34, rate: 1.38, reverb: 0.2 });
+      // Rising kinetic overdrive turbine sweep
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(195, t);
+      osc.frequency.exponentialRampToValueAtTime(640, t + 0.34);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(420, t);
+      filter.frequency.exponentialRampToValueAtTime(2400, t + 0.32);
+      filter.Q.value = 2.4;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.16, t + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0004, t + 0.42);
+      osc.connect(filter).connect(gain).connect(sfx);
+      if (this.reverb) gain.connect(this.reverb);
+      osc.addEventListener('ended', () => { osc.disconnect(); filter.disconnect(); gain.disconnect(); }, { once: true });
+      osc.start(t);
+      osc.stop(t + 0.44);
+      return;
+    }
+
+    // phase: ethereal quantum shift warp
+    this.playSample('page', { gain: 0.38, rate: 0.72, reverb: 0.7 });
+    [310, 316].forEach((baseHz, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(baseHz, t);
+      osc.frequency.exponentialRampToValueAtTime(baseHz * (idx === 0 ? 1.92 : 1.98), t + 0.44);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(520, t);
+      filter.frequency.exponentialRampToValueAtTime(1680, t + 0.38);
+      filter.Q.value = 3.2;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.11, t + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0004, t + 0.58);
+      osc.connect(filter).connect(gain).connect(sfx);
+      if (this.reverb) gain.connect(this.reverb);
+      osc.addEventListener('ended', () => { osc.disconnect(); filter.disconnect(); gain.disconnect(); }, { once: true });
+      osc.start(t);
+      osc.stop(t + 0.6);
+    });
+  }
+
+  /** Subtle low exhale/power-down pulse when sprint stamina bottoms out. */
+  sprintExhausted(): void {
+    const ctx = this.ctx;
+    const sfx = this.sfxGain;
+    if (!ctx || !sfx || !this.started) return;
+    this.playSample('cloth', { gain: 0.16, rate: 0.72, reverb: 0.12 });
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(132, t);
+    osc.frequency.exponentialRampToValueAtTime(64, t + 0.18);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.11, t);
+    gain.gain.exponentialRampToValueAtTime(0.0004, t + 0.2);
+    osc.connect(gain).connect(sfx);
+    osc.addEventListener('ended', () => { osc.disconnect(); gain.disconnect(); }, { once: true });
+    osc.start(t);
+    osc.stop(t + 0.22);
   }
 
   /** Wall impact: recorded thud scaled by strength. */

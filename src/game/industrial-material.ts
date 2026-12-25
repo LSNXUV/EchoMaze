@@ -18,12 +18,9 @@ const DECLARATIONS = `
     vec2 inset = vec2(${(1.5 / ATLAS_SIZE).toFixed(7)});
     return uTileOffset + inset + fract(vIndustrialUv) * (0.5 - 2.0 * inset);
   }
-  vec4 sampleIndustrialAtlas(sampler2D tex) {
-    // Supply continuous screen-space derivatives to textureGrad so hardware mipmap
-    // & anisotropic filtering never spike at fract() wrap seams, with a mild
-    // sharpen bias (-0.28 LOD) so receding corridor walls & floors stay crisp.
-    vec2 dx = dFdx(vIndustrialUv) * 0.41;
-    vec2 dy = dFdy(vIndustrialUv) * 0.41;
+  vec4 sampleIndustrialAtlas(sampler2D tex, vec2 dx, vec2 dy) {
+    // Supply precomputed screen-space derivatives so hardware mipmap & anisotropic
+    // filtering never spike at fract() wrap seams or across early-out darkness branches.
     return textureGrad(tex, industrialAtlasUv(), dx, dy);
   }
   float macroBreakup(vec3 p) {
@@ -52,8 +49,20 @@ const VERTEX_PATCH = `
   vNormalMapUv = vIndustrialUv;
 `;
 
+const EARLY_DARK_CULL_PATCH = `
+  vec2 indDx = dFdx(vIndustrialUv) * 0.41;
+  vec2 indDy = dFdy(vIndustrialUv) * 0.41;
+  float indVisibility = visibilityAt(vIndustrialPosition.xz);
+  // Early-out pitch-black unrevealed fragments before 3x anisotropic atlas fetches,
+  // PMREM IBL, and PBR point-light loops while still writing depth to occlude objects behind walls.
+  if (indVisibility <= 0.0005) {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+`;
+
 const SURFACE_PATCH = `
-  diffuseColor *= sampleIndustrialAtlas(map);
+  diffuseColor *= sampleIndustrialAtlas(map, indDx, indDy);
   float macroVar = macroBreakup(vIndustrialPosition);
   diffuseColor.rgb *= 1.0 + macroVar * 0.08;
   if (uIndustrialRole < 0.5) {
@@ -65,12 +74,12 @@ const SURFACE_PATCH = `
 `;
 
 const ROUGHNESS_PATCH = `
-  float roughnessFactor = roughness * sampleIndustrialAtlas(roughnessMap).g;
+  float roughnessFactor = roughness * sampleIndustrialAtlas(roughnessMap, indDx, indDy).g;
   roughnessFactor = clamp(roughnessFactor - macroBreakup(vIndustrialPosition * 1.35) * 0.08, 0.16, 0.98);
 `;
 
 const NORMAL_PATCH = `
-  vec3 mapN = sampleIndustrialAtlas(normalMap).xyz * 2.0 - 1.0;
+  vec3 mapN = sampleIndustrialAtlas(normalMap, indDx, indDy).xyz * 2.0 - 1.0;
   mapN.xy *= normalScale;
   normal = normalize(tbn * mapN);
 `;
@@ -149,15 +158,16 @@ export function createIndustrialMaterial(
       shader.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + VERTEX_PATCH);
     shader.fragmentShader = DECLARATIONS + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + EARLY_DARK_CULL_PATCH)
       .replace('#include <map_fragment>', SURFACE_PATCH)
       .replace('#include <roughnessmap_fragment>', ROUGHNESS_PATCH)
       .replace('#include <normal_fragment_maps>', NORMAL_PATCH)
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + LIGHTING_PATCH)
       .replace(
         '#include <opaque_fragment>',
-        'outgoingLight *= visibilityAt(vIndustrialPosition.xz);\n#include <opaque_fragment>',
+        'outgoingLight *= indVisibility;\n#include <opaque_fragment>',
       );
   };
-  material.customProgramCacheKey = () => 'echo-industrial-atlas-v3';
+  material.customProgramCacheKey = () => 'echo-industrial-atlas-v4';
   return material;
 }

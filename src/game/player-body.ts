@@ -5,9 +5,12 @@ import { cellCentre, worldToCell } from './level';
 import { circleHitsWall, type WallSegment } from './walls';
 
 export const PLAYER_RADIUS = 0.55;
+export const SPRINT_RECOVER_THRESHOLD = 0.22;
 const EYE_HEIGHT = 1.62;
 const WALK_SPEED = 4.6;
 const SPRINT_MULT = 1.72;
+const SPRINT_REGEN_DELAY = 0.50;
+const SPRINT_EXHAUST_DELAY = 1.05;
 const ACCEL = 26;
 const FRICTION = 14;
 const MOUSE_SENS = 0.0022;
@@ -42,17 +45,41 @@ export class PlayerBody {
   speedBoost = 1;
   stun = 0;
 
+  /** Sprint stamina parameters (configured per difficulty). */
+  sprintMax = 4.8;
+  sprintRecovery = 4.5;
+  /** Normalised sprint stamina in [0, 1]. */
+  stamina = 1;
+  /** True after draining to 0 until stamina recovers past SPRINT_RECOVER_THRESHOLD. */
+  sprintExhausted = false;
+  /** One-frame edge triggers for HUD/audio cues. */
+  justExhausted = false;
+  justRecoveredSprint = false;
+
   /** Camera-shake trauma, fed by wall impacts and hunter proximity. */
   trauma = 0;
   /** Extra FOV kick in degrees, decays in update. */
   fovPunch = 0;
 
   private readonly moveIntent = new THREE.Vector2();
+  private wantSprint = false;
+  private sprintRegenDelay = 0;
+  private dynamicFovOffset = 0;
   private bobPhase = 0;
   private bobAmount = 0;
   private readonly lastSafe = new THREE.Vector3();
   reducedMotion = false;
   collidedThisFrame = false;
+
+  configureSprint(durationSeconds: number, recoverySeconds: number): void {
+    this.sprintMax = Math.max(0.5, durationSeconds);
+    this.sprintRecovery = Math.max(0.5, recoverySeconds);
+    this.stamina = 1;
+    this.sprintExhausted = false;
+    this.sprintRegenDelay = 0;
+    this.justExhausted = false;
+    this.justRecoveredSprint = false;
+  }
 
   reset(col: number, row: number, cols: number, rows: number, yaw: number): void {
     const centre = cellCentre(col, row, cols, rows);
@@ -63,11 +90,18 @@ export class PlayerBody {
     this.yaw = yaw;
     this.pitch = 0;
     this.sprinting = false;
+    this.wantSprint = false;
     this.phasing = false;
     this.speedBoost = 1;
     this.stun = 0;
+    this.stamina = 1;
+    this.sprintExhausted = false;
+    this.sprintRegenDelay = 0;
+    this.justExhausted = false;
+    this.justRecoveredSprint = false;
     this.trauma = 0;
     this.fovPunch = 0;
+    this.dynamicFovOffset = 0;
     this.bobPhase = 0;
     this.bobAmount = 0;
   }
@@ -80,7 +114,11 @@ export class PlayerBody {
   setIntent(x: number, y: number, sprint: boolean): void {
     this.moveIntent.set(x, y);
     if (this.moveIntent.lengthSq() > 1) this.moveIntent.normalize();
-    this.sprinting = sprint && this.moveIntent.lengthSq() > 0.01;
+    this.wantSprint = sprint;
+  }
+
+  get isRechargingSprint(): boolean {
+    return !this.sprinting && this.stamina < 0.999 && this.sprintRegenDelay <= 0;
   }
 
   /** Absolute forward direction on the XZ plane (camera space -> world). */
@@ -90,8 +128,36 @@ export class PlayerBody {
 
   update(delta: number, segments: WallSegment[], cols: number, rows: number, frozen: boolean): number {
     if (this.stun > 0) this.stun = Math.max(0, this.stun - delta);
+    this.justExhausted = false;
+    this.justRecoveredSprint = false;
 
     const canMove = !frozen && this.stun <= 0;
+    const isTryingToMove = canMove && this.moveIntent.lengthSq() > 0.01;
+    const canSprintNow = !this.sprintExhausted && this.stamina > 0.0001;
+    const activeSprint = isTryingToMove && this.wantSprint && canSprintNow;
+    this.sprinting = activeSprint;
+
+    if (activeSprint) {
+      this.stamina = Math.max(0, this.stamina - delta / this.sprintMax);
+      if (this.stamina <= 0) {
+        this.stamina = 0;
+        this.sprintExhausted = true;
+        this.sprinting = false;
+        this.sprintRegenDelay = SPRINT_EXHAUST_DELAY;
+        this.justExhausted = true;
+      } else {
+        this.sprintRegenDelay = SPRINT_REGEN_DELAY;
+      }
+    } else if (this.sprintRegenDelay > 0) {
+      this.sprintRegenDelay = Math.max(0, this.sprintRegenDelay - delta);
+    } else if (this.stamina < 1) {
+      this.stamina = Math.min(1, this.stamina + delta / this.sprintRecovery);
+      if (this.sprintExhausted && this.stamina >= SPRINT_RECOVER_THRESHOLD) {
+        this.sprintExhausted = false;
+        this.justRecoveredSprint = true;
+      }
+    }
+
     const boost = this.speedBoost;
     const sprintFactor = this.sprinting ? SPRINT_MULT : 1;
     const maxSpeed = WALK_SPEED * boost * sprintFactor;
@@ -151,6 +217,10 @@ export class PlayerBody {
     this.fovPunch *= Math.exp(-delta / 0.22);
     if (this.fovPunch < 0.001) this.fovPunch = 0;
 
+    const targetFovOffset = (this.sprinting ? 3.4 : 0) + (this.speedBoost > 1.01 ? 5.6 : 0);
+    this.dynamicFovOffset = THREE.MathUtils.damp(this.dynamicFovOffset, targetFovOffset, 7, delta);
+    if (this.dynamicFovOffset < 0.005) this.dynamicFovOffset = 0;
+
     return speed;
   }
 
@@ -173,11 +243,9 @@ export class PlayerBody {
       camera.rotation.z += Math.sin(t * 53.1) * 0.05 * traumaShake;
     }
 
-    if (this.fovPunch > 0.001) {
-      camera.fov = baseFov + this.fovPunch;
-      camera.updateProjectionMatrix();
-    } else if (camera.fov !== baseFov) {
-      camera.fov = baseFov;
+    const desiredFov = baseFov + this.fovPunch + (this.reducedMotion ? 0 : this.dynamicFovOffset);
+    if (Math.abs(camera.fov - desiredFov) > 0.005) {
+      camera.fov = desiredFov;
       camera.updateProjectionMatrix();
     }
   }

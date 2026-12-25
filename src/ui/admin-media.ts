@@ -11,6 +11,7 @@ interface EditorHost {
   saved(settings: GameSettings): void;
   status(text: string, error?: boolean): void;
   confirm(title: string, description: string): Promise<boolean>;
+  onDirtyChange?: () => void;
 }
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') => {
   const node = document.createElement(tag); node.textContent = text; node.className = cls; return node;
@@ -50,11 +51,22 @@ export class AdminMediaEditor {
   isDirty(): boolean {
     return !!this.baseline && JSON.stringify(this.baseline.media) !== JSON.stringify(this.draft);
   }
+  getDraft(): MediaSettings {
+    return structuredClone(this.draft);
+  }
+  importDraft(media: MediaSettings): void {
+    const validated = validateMedia(media);
+    this.stopPreview();
+    this.draft = validated;
+    this.error('');
+    this.paintFields();
+  }
   paintDirty(): void {
     byId('media-version').textContent = `素材 M${this.baseline?.mediaRevision ?? '—'}`;
     byId('media-dirty').textContent = this.isDirty() ? '有未保存的素材修改' : '未修改素材';
     byId('save-media').toggleAttribute('disabled', this.host.busy() || !this.isDirty());
     byId('media-stop-preview').toggleAttribute('disabled', this.host.busy() || this.currentPreviewKey === null);
+    this.host.onDirtyChange?.();
   }
   private error(text: string): void {
     const node = byId('media-error'); node.textContent = text; node.hidden = !text;

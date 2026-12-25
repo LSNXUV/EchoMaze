@@ -130,38 +130,52 @@ export function generateMaze(cols: number, rows: number, rng: () => number, loop
   return maze;
 }
 
+let bfsQueueBuf = new Int32Array(512);
+let bfsDistBuf = new Int32Array(512);
+
+function ensureBfsBuffers(size: number): void {
+  if (bfsQueueBuf.length < size) {
+    bfsQueueBuf = new Int32Array(size);
+    bfsDistBuf = new Int32Array(size);
+  }
+}
+
 /** Breadth-first distances from `origin`, in cells. Unreachable cells keep -1. */
 export function distanceField(maze: Maze, origin: GridPoint): Int32Array {
-  const dist = new Int32Array(maze.cols * maze.rows).fill(-1);
-  const originCell = getCell(maze, origin.col, origin.row);
-  if (!originCell) return dist;
+  const { cols, rows, cells } = maze;
+  const total = cols * rows;
+  const dist = new Int32Array(total).fill(-1);
+  if (origin.col < 0 || origin.row < 0 || origin.col >= cols || origin.row >= rows) return dist;
 
-  dist[cellIndex(maze, origin.col, origin.row)] = 0;
-  const queue: GridPoint[] = [origin];
+  ensureBfsBuffers(total);
+  const startIdx = origin.row * cols + origin.col;
+  dist[startIdx] = 0;
   let head = 0;
+  let tail = 0;
+  bfsQueueBuf[tail++] = startIdx;
 
-  while (head < queue.length) {
-    const current = queue[head];
-    head += 1;
-    const base = dist[cellIndex(maze, current.col, current.row)];
-    const cell = getCell(maze, current.col, current.row);
-    if (!cell) continue;
+  while (head < tail) {
+    const idx = bfsQueueBuf[head++];
+    const nextDist = dist[idx] + 1;
+    const cell = cells[idx];
+    const col = cell.col;
+    const row = cell.row;
 
-    const steps: Array<[boolean, number, number]> = [
-      [!cell.n, current.col, current.row - 1],
-      [!cell.s, current.col, current.row + 1],
-      [!cell.e, current.col + 1, current.row],
-      [!cell.w, current.col - 1, current.row],
-    ];
-
-    for (const [open, nc, nr] of steps) {
-      if (!open) continue;
-      const next = getCell(maze, nc, nr);
-      if (!next) continue;
-      const idx = cellIndex(maze, nc, nr);
-      if (dist[idx] !== -1) continue;
-      dist[idx] = base + 1;
-      queue.push({ col: nc, row: nr });
+    if (!cell.n && row > 0) {
+      const nIdx = idx - cols;
+      if (dist[nIdx] === -1) { dist[nIdx] = nextDist; bfsQueueBuf[tail++] = nIdx; }
+    }
+    if (!cell.s && row < rows - 1) {
+      const sIdx = idx + cols;
+      if (dist[sIdx] === -1) { dist[sIdx] = nextDist; bfsQueueBuf[tail++] = sIdx; }
+    }
+    if (!cell.e && col < cols - 1) {
+      const eIdx = idx + 1;
+      if (dist[eIdx] === -1) { dist[eIdx] = nextDist; bfsQueueBuf[tail++] = eIdx; }
+    }
+    if (!cell.w && col > 0) {
+      const wIdx = idx - 1;
+      if (dist[wIdx] === -1) { dist[wIdx] = nextDist; bfsQueueBuf[tail++] = wIdx; }
     }
   }
 
@@ -187,41 +201,69 @@ export function farthestCell(maze: Maze, origin: GridPoint): GridPoint {
 
 /** Shortest path between two cells, inclusive of both ends. Empty if unreachable. */
 export function shortestPath(maze: Maze, from: GridPoint, to: GridPoint): GridPoint[] {
-  const dist = distanceField(maze, from);
-  const targetIdx = cellIndex(maze, to.col, to.row);
-  if (dist[targetIdx] === -1) return [];
+  const { cols, rows, cells } = maze;
+  if (from.col < 0 || from.row < 0 || from.col >= cols || from.row >= rows) return [];
+  if (to.col < 0 || to.row < 0 || to.col >= cols || to.row >= rows) return [];
 
-  const path: GridPoint[] = [to];
-  let current = to;
-  let guard = maze.cols * maze.rows + 4;
+  const startIdx = from.row * cols + from.col;
+  const targetIdx = to.row * cols + to.col;
+  if (startIdx === targetIdx) return [{ col: from.col, row: from.row }];
 
-  while ((current.col !== from.col || current.row !== from.row) && guard > 0) {
-    guard -= 1;
-    const cell = getCell(maze, current.col, current.row);
-    if (!cell) break;
-    const here = dist[cellIndex(maze, current.col, current.row)];
-    const candidates: Array<[boolean, number, number]> = [
-      [!cell.n, current.col, current.row - 1],
-      [!cell.s, current.col, current.row + 1],
-      [!cell.e, current.col + 1, current.row],
-      [!cell.w, current.col - 1, current.row],
-    ];
-    let advanced = false;
-    for (const [open, nc, nr] of candidates) {
-      if (!open) continue;
-      const next = getCell(maze, nc, nr);
-      if (!next) continue;
-      if (dist[cellIndex(maze, nc, nr)] === here - 1) {
-        current = { col: nc, row: nr };
-        path.push(current);
-        advanced = true;
-        break;
-      }
+  const total = cols * rows;
+  ensureBfsBuffers(total);
+  const dist = bfsDistBuf;
+  dist.fill(-1, 0, total);
+  dist[startIdx] = 0;
+
+  let head = 0;
+  let tail = 0;
+  bfsQueueBuf[tail++] = startIdx;
+
+  // Early-exit BFS stops as soon as `targetIdx` is reached (zero per-cell allocations).
+  while (head < tail) {
+    const idx = bfsQueueBuf[head++];
+    if (idx === targetIdx) break;
+    const nextDist = dist[idx] + 1;
+    const cell = cells[idx];
+    const col = cell.col;
+    const row = cell.row;
+
+    if (!cell.n && row > 0) {
+      const nIdx = idx - cols;
+      if (dist[nIdx] === -1) { dist[nIdx] = nextDist; bfsQueueBuf[tail++] = nIdx; }
     }
-    if (!advanced) break;
+    if (!cell.s && row < rows - 1) {
+      const sIdx = idx + cols;
+      if (dist[sIdx] === -1) { dist[sIdx] = nextDist; bfsQueueBuf[tail++] = sIdx; }
+    }
+    if (!cell.e && col < cols - 1) {
+      const eIdx = idx + 1;
+      if (dist[eIdx] === -1) { dist[eIdx] = nextDist; bfsQueueBuf[tail++] = eIdx; }
+    }
+    if (!cell.w && col > 0) {
+      const wIdx = idx - 1;
+      if (dist[wIdx] === -1) { dist[wIdx] = nextDist; bfsQueueBuf[tail++] = wIdx; }
+    }
   }
 
-  return path.reverse();
+  if (dist[targetIdx] === -1) return [];
+
+  const pathLen = dist[targetIdx] + 1;
+  const path = new Array<GridPoint>(pathLen);
+  let curIdx = targetIdx;
+  for (let step = pathLen - 1; step >= 0; step -= 1) {
+    const cell = cells[curIdx];
+    path[step] = { col: cell.col, row: cell.row };
+    if (curIdx === startIdx) break;
+    const want = dist[curIdx] - 1;
+    if (!cell.n && cell.row > 0 && dist[curIdx - cols] === want) curIdx -= cols;
+    else if (!cell.s && cell.row < rows - 1 && dist[curIdx + cols] === want) curIdx += cols;
+    else if (!cell.e && cell.col < cols - 1 && dist[curIdx + 1] === want) curIdx += 1;
+    else if (!cell.w && cell.col > 0 && dist[curIdx - 1] === want) curIdx -= 1;
+    else break;
+  }
+
+  return path;
 }
 
 /** Cells with exactly one open side — the natural hiding spots for items. */

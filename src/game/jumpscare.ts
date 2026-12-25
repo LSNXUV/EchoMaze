@@ -43,6 +43,12 @@ export class JumpscareSequence {
     const rim = new THREE.DirectionalLight('#ffdb94', 0.85);
     rim.position.set(-1.5, 2.0, -1.6);
     this.scene.add(fill, key, rim);
+    // Preserve the subtle local front/rim point fill previously attached to the dragon rig.
+    const rigKey = new THREE.PointLight('#FFE6B3', 0.25, 5.4, 2);
+    rigKey.position.set(0, 1.52, 1.32);
+    const rigRim = new THREE.PointLight('#FFD27A', 0.20, 4.0, 2);
+    rigRim.position.set(0, 2.05, -0.95);
+    this.rig.add(rigKey, rigRim);
   }
 
   setEnvironment(env: THREE.Texture | null): void {

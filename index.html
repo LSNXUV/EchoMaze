@@ -96,8 +96,10 @@
 
           <div class="controls-strip mono" aria-label="操作说明">
             <span><kbd>WASD</kbd> 移动</span>
-            <span><kbd>SHIFT</kbd> 冲刺</span>
-            <span><kbd>E</kbd> / <kbd>SPACE</kbd> / <kbd>点击</kbd> 回声</span>
+            <span><kbd>SHIFT</kbd> 蓄力冲刺</span>
+            <span><kbd>SPACE</kbd> / <kbd>点击</kbd> 回声</span>
+            <span><kbd>TAB</kbd> 切换道具</span>
+            <span><kbd>E</kbd> 使用道具</span>
             <span><kbd>ESC</kbd> 暂停</span>
             <span><kbd>M</kbd> 静音</span>
           </div>
@@ -119,6 +121,85 @@
 
     <!-- HUD -->
     <div id="hud" class="hidden">
+      <!-- Full-screen GPU-composited item activation & active-buff visual effects -->
+      <div id="item-fx-layer" class="item-fx-layer" aria-hidden="true">
+        <div id="fx-freeze" class="item-fx item-fx--freeze">
+          <div class="fx-vignette fx-freeze-vignette"></div>
+          <svg class="fx-svg fx-freeze-crystals" viewBox="0 0 1600 900" preserveAspectRatio="none">
+            <g class="fx-crystal-group">
+              <path d="M0 0 L310 0 L218 42 L266 78 L156 82 L182 140 L102 126 L74 224 L34 186 L0 310 Z" />
+              <path d="M0 0 L158 148 M92 0 L138 64 M192 0 L216 42 M0 96 L82 118 M0 198 L46 212 M158 148 L210 124 M158 148 L136 198" class="fx-crystal-vein" />
+            </g>
+            <g class="fx-crystal-group" transform="translate(1600 0) scale(-1 1)">
+              <path d="M0 0 L310 0 L218 42 L266 78 L156 82 L182 140 L102 126 L74 224 L34 186 L0 310 Z" />
+              <path d="M0 0 L158 148 M92 0 L138 64 M192 0 L216 42 M0 96 L82 118 M0 198 L46 212 M158 148 L210 124 M158 148 L136 198" class="fx-crystal-vein" />
+            </g>
+            <g class="fx-crystal-group" transform="translate(0 900) scale(1 -1)">
+              <path d="M0 0 L310 0 L218 42 L266 78 L156 82 L182 140 L102 126 L74 224 L34 186 L0 310 Z" />
+              <path d="M0 0 L158 148 M92 0 L138 64 M192 0 L216 42 M0 96 L82 118 M0 198 L46 212 M158 148 L210 124 M158 148 L136 198" class="fx-crystal-vein" />
+            </g>
+            <g class="fx-crystal-group" transform="translate(1600 900) scale(-1 -1)">
+              <path d="M0 0 L310 0 L218 42 L266 78 L156 82 L182 140 L102 126 L74 224 L34 186 L0 310 Z" />
+              <path d="M0 0 L158 148 M92 0 L138 64 M192 0 L216 42 M0 96 L82 118 M0 198 L46 212 M158 148 L210 124 M158 148 L136 198" class="fx-crystal-vein" />
+            </g>
+          </svg>
+          <div class="fx-burst-flash"></div>
+          <div class="fx-burst-ring"></div>
+        </div>
+
+        <div id="fx-speed" class="item-fx item-fx--speed">
+          <div class="fx-vignette fx-speed-vignette"></div>
+          <svg class="fx-svg fx-speed-lines" viewBox="0 0 1600 900" preserveAspectRatio="none">
+            <g class="fx-speed-streaks">
+              <polygon points="800,450 110,0 144,0" />
+              <polygon points="800,450 280,0 304,0" />
+              <polygon points="800,450 450,0 468,0" />
+              <polygon points="800,450 620,0 634,0" />
+              <polygon points="800,450 966,0 980,0" />
+              <polygon points="800,450 1132,0 1150,0" />
+              <polygon points="800,450 1296,0 1320,0" />
+              <polygon points="800,450 1456,0 1490,0" />
+              <polygon points="800,450 1600,72 1600,104" />
+              <polygon points="800,450 1600,204 1600,226" />
+              <polygon points="800,450 1600,334 1600,352" />
+              <polygon points="800,450 1600,438 1600,462" />
+              <polygon points="800,450 1600,548 1600,566" />
+              <polygon points="800,450 1600,674 1600,696" />
+              <polygon points="800,450 1600,796 1600,828" />
+              <polygon points="800,450 1490,900 1456,900" />
+              <polygon points="800,450 1320,900 1296,900" />
+              <polygon points="800,450 1150,900 1132,900" />
+              <polygon points="800,450 980,900 966,900" />
+              <polygon points="800,450 634,900 620,900" />
+              <polygon points="800,450 468,900 450,900" />
+              <polygon points="800,450 304,900 280,900" />
+              <polygon points="800,450 144,900 110,900" />
+              <polygon points="800,450 0,828 0,796" />
+              <polygon points="800,450 0,696 0,674" />
+              <polygon points="800,450 0,566 0,548" />
+              <polygon points="800,450 0,462 0,438" />
+              <polygon points="800,450 0,352 0,334" />
+              <polygon points="800,450 0,226 0,204" />
+              <polygon points="800,450 0,104 0,72" />
+            </g>
+          </svg>
+          <div class="fx-burst-flash"></div>
+          <div class="fx-burst-ring"></div>
+        </div>
+
+        <div id="fx-phase" class="item-fx item-fx--phase">
+          <div class="fx-vignette fx-phase-vignette"></div>
+          <div class="fx-phase-scanlines"></div>
+          <svg class="fx-svg fx-phase-frame" viewBox="0 0 1600 900" preserveAspectRatio="none">
+            <path class="fx-phase-arc-a" d="M24 220 C24 84 84 24 220 24 M1380 24 C1516 24 1576 84 1576 220 M1576 680 C1576 816 1516 876 1380 876 M220 876 C84 876 24 816 24 680" />
+            <path class="fx-phase-arc-b" d="M46 250 C46 110 110 46 250 46 M1350 46 C1490 46 1554 110 1554 250 M1554 650 C1554 790 1490 854 1350 854 M250 854 C110 854 46 790 46 650" />
+          </svg>
+          <div class="fx-burst-flash"></div>
+          <div class="fx-burst-ring"></div>
+          <div class="fx-burst-ring fx-burst-ring-alt"></div>
+        </div>
+      </div>
+
       <div class="hud-top glass-hud">
         <div id="exit-guidance" class="hud-metric gate-metric" aria-label="终点直线距离与相对方向">
           <span class="label">终点 · 直线距离</span>
@@ -154,15 +235,57 @@
 
       <div id="minimap-legend" class="glass-hud" aria-label="小地图图例">
         <span><svg class="legend-symbol legend-player" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1 12 12 7 9 2 12Z" /></svg>玩家</span>
-        <span><svg class="legend-symbol legend-exit" viewBox="0 0 14 14" aria-hidden="true"><path d="M4 11V3M4 3h7L9 5.5 11 8H4" /></svg>终点</span>
+        <span><svg class="legend-symbol legend-exit" viewBox="0 0 16 16" aria-hidden="true"><path class="sym-arch" d="M3 13.5V6.2L5.6 2.8h4.8L13 6.2v7.3M1.8 13.5h2.5m7.4 0h2.5" /><path class="sym-crown" d="M5.9 2.8h4.2" /><path class="sym-beacon" d="M8 5.2 9.1 7.6 11 8.5 9.1 9.4 8 11.7 6.9 9.4 5 8.5 6.9 7.6Z" /></svg>终点</span>
         <span><svg class="legend-symbol legend-hunter" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="4" /></svg>怪物</span>
-        <span><svg class="legend-symbol legend-freeze" viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="3" width="8" height="8" /></svg>冰冻</span>
-        <span><svg class="legend-symbol legend-speed" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2 12 11H2Z" /></svg>加速</span>
-        <span><svg class="legend-symbol legend-phase" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1 13 7 7 13 1 7Z" /></svg>穿墙</span>
+        <span><svg class="legend-symbol legend-freeze" viewBox="0 0 16 16" aria-hidden="true"><path class="sym-line" d="M8 1.6v12.8M2.5 4.8l11 6.4M13.5 4.8l-11 6.4" /><path class="sym-barb" d="M6.0 3.0 8 4.5l2.0-1.5M6.0 13.0 8 11.5l2.0 1.5M3.2 7.5 5.1 6.3 5.0 4.0M12.8 8.5 10.9 9.7 11.0 12.0M12.8 7.5 10.9 6.3 11.0 4.0M3.2 8.5 5.1 9.7 5.0 12.0" /><circle class="sym-core" cx="8" cy="8" r="1.45" /></svg>冰冻</span>
+        <span><svg class="legend-symbol legend-speed" viewBox="0 0 16 16" aria-hidden="true"><path class="sym-bolt" d="M9.1 1.4 3.6 8.6h4.1l-1.3 6.0 6.0-7.2H8.3Z" /></svg>加速</span>
+        <span><svg class="legend-symbol legend-phase" viewBox="0 0 16 16" aria-hidden="true"><ellipse class="sym-orbit-a" cx="8" cy="8" rx="6.4" ry="2.65" transform="rotate(-39 8 8)" /><ellipse class="sym-orbit-b" cx="8" cy="8" rx="6.4" ry="2.65" transform="rotate(39 8 8)" /><path class="sym-star" d="M8 5.0 9.1 6.9 11.0 8 9.1 9.1 8 11.0 6.9 9.1 5.0 8 6.9 6.9Z" /></svg>穿墙</span>
         <small>边缘指示终点与周边道具方位</small>
       </div>
 
       <div id="active-items" class="items-row" aria-label="生效中的道具"></div>
+
+      <!-- Bottom-center tactical dock: per-difficulty Sprint Stamina + Manual Item Belt -->
+      <div class="hud-bottom">
+        <div id="stamina-meter" class="stamina-meter glass-hud" aria-label="冲刺蓄力条">
+          <div class="stamina-head">
+            <span id="stamina-label" class="stamina-label mono">SHIFT · 冲刺蓄力</span>
+            <span id="stamina-value" class="stamina-value mono">4.8s</span>
+          </div>
+          <div class="stamina-track">
+            <div class="stamina-threshold" aria-hidden="true"></div>
+            <div id="stamina-fill" class="stamina-fill"></div>
+          </div>
+        </div>
+
+        <div id="item-belt" class="item-belt glass-hud" aria-label="已拾取道具栏：按 Tab 切换，按 E 释放">
+          <div class="belt-slots">
+            <div class="belt-slot belt-slot--freeze is-empty" data-belt-item="freeze">
+              <svg class="legend-symbol legend-freeze" viewBox="0 0 16 16" aria-hidden="true"><path class="sym-line" d="M8 1.6v12.8M2.5 4.8l11 6.4M13.5 4.8l-11 6.4" /><path class="sym-barb" d="M6.0 3.0 8 4.5l2.0-1.5M6.0 13.0 8 11.5l2.0 1.5M3.2 7.5 5.1 6.3 5.0 4.0M12.8 8.5 10.9 9.7 11.0 12.0M12.8 7.5 10.9 6.3 11.0 4.0M3.2 8.5 5.1 9.7 5.0 12.0" /><circle class="sym-core" cx="8" cy="8" r="1.45" /></svg>
+              <span class="belt-slot-name">冰冻</span>
+              <span class="belt-slot-count mono">×0</span>
+              <span class="belt-slot-key mono" aria-hidden="true">E</span>
+            </div>
+            <div class="belt-slot belt-slot--speed is-empty" data-belt-item="speed">
+              <svg class="legend-symbol legend-speed" viewBox="0 0 16 16" aria-hidden="true"><path class="sym-bolt" d="M9.1 1.4 3.6 8.6h4.1l-1.3 6.0 6.0-7.2H8.3Z" /></svg>
+              <span class="belt-slot-name">加速</span>
+              <span class="belt-slot-count mono">×0</span>
+              <span class="belt-slot-key mono" aria-hidden="true">E</span>
+            </div>
+            <div class="belt-slot belt-slot--phase is-empty" data-belt-item="phase">
+              <svg class="legend-symbol legend-phase" viewBox="0 0 16 16" aria-hidden="true"><ellipse class="sym-orbit-a" cx="8" cy="8" rx="6.4" ry="2.65" transform="rotate(-39 8 8)" /><ellipse class="sym-orbit-b" cx="8" cy="8" rx="6.4" ry="2.65" transform="rotate(39 8 8)" /><path class="sym-star" d="M8 5.0 9.1 6.9 11.0 8 9.1 9.1 8 11.0 6.9 9.1 5.0 8 6.9 6.9Z" /></svg>
+              <span class="belt-slot-name">穿墙</span>
+              <span class="belt-slot-count mono">×0</span>
+              <span class="belt-slot-key mono" aria-hidden="true">E</span>
+            </div>
+          </div>
+          <div class="belt-footer mono">
+            <span class="belt-keys"><kbd>TAB</kbd> 切换 · <kbd>E</kbd> 释放</span>
+            <span id="belt-selected-hint" class="belt-selected-hint">暂未持有道具</span>
+          </div>
+        </div>
+      </div>
+
       <div class="crosshair" aria-hidden="true"></div>
     </div>
 

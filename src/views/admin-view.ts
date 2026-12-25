@@ -11,6 +11,15 @@ import {
   validateSettings,
   type GameSettings,
 } from '../game/settings-contract';
+import {
+  MAX_CONFIG_IMPORT_BYTES,
+  makeExportFilename,
+  parseSettingsImport,
+  serializeSettingsExport,
+  summarizeConfigImportDiff,
+  type ConfigExportScope,
+} from '../game/settings-io';
+import { validateMedia } from '../game/media-contract';
 import type { RunRecordRow } from '../game/competition';
 import { authStore } from '../spa/auth-store';
 import { router } from '../spa/router';
@@ -59,10 +68,27 @@ const ADMIN_HTML = `
   </section>
 
   <div id="admin-workspace" hidden>
-    <div class="segmented-tabs admin-tabs-bar" id="admin-tabs" role="tablist" aria-label="管理内容">
-      <button id="tab-config" role="tab" aria-selected="true" aria-controls="config-panel" data-admin-tab="config" data-sfx="tab">关卡参数</button>
-      <button id="tab-media" role="tab" aria-selected="false" aria-controls="media-panel" tabindex="-1" data-admin-tab="media" data-sfx="tab">音乐与勋章</button>
-      <button id="tab-records" role="tab" aria-selected="false" aria-controls="records-panel" tabindex="-1" data-admin-tab="records" data-sfx="tab">通关成绩</button>
+    <div class="admin-workspace-head">
+      <div class="segmented-tabs admin-tabs-bar" id="admin-tabs" role="tablist" aria-label="管理内容">
+        <button id="tab-config" role="tab" aria-selected="true" aria-controls="config-panel" data-admin-tab="config" data-sfx="tab">
+          <span>关卡参数</span><span id="tab-config-dirty" class="tab-dirty-dot" hidden aria-hidden="true"></span>
+        </button>
+        <button id="tab-media" role="tab" aria-selected="false" aria-controls="media-panel" tabindex="-1" data-admin-tab="media" data-sfx="tab">
+          <span>音乐与勋章</span><span id="tab-media-dirty" class="tab-dirty-dot" hidden aria-hidden="true"></span>
+        </button>
+        <button id="tab-records" role="tab" aria-selected="false" aria-controls="records-panel" tabindex="-1" data-admin-tab="records" data-sfx="tab">通关成绩</button>
+      </div>
+      <div class="admin-io-bar" aria-label="全部配置导出与导入">
+        <button id="export-all-config" class="btn-secondary btn-io" type="button" title="将全部 4 档关卡参数、计分勋章与音乐素材打包导出为 JSON">
+          <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9.5m0 0-3.5-3.5M10 12.5l3.5-3.5M4 14.5v1.5a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-1.5" /></svg>
+          <span>导出全部配置</span>
+        </button>
+        <button id="import-all-config" class="btn-secondary btn-io" type="button" title="从 JSON 文件导入关卡参数与/或音乐素材到表单草稿">
+          <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13.5V4m0 0L6.5 7.5M10 4l3.5 3.5M4 14.5v1.5a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-1.5" /></svg>
+          <span>导入配置</span>
+        </button>
+        <input id="import-config-file" type="file" accept="application/json,.json" hidden />
+      </div>
     </div>
 
     <section id="config-panel" role="tabpanel" aria-labelledby="tab-config">
@@ -77,14 +103,18 @@ const ADMIN_HTML = `
           </select>
         </label>
         <p id="config-summary" class="mono"></p>
-        <button id="reload-settings" class="btn-secondary" type="button">重新读取配置</button>
+        <div class="admin-toolbar-actions">
+          <button id="export-gameplay-config" class="btn-ghost btn-io-inline" type="button" title="仅导出全部 4 档关卡参数、勋章权重与计分规则">导出关卡参数</button>
+          <button id="import-gameplay-config" class="btn-ghost btn-io-inline" type="button" title="仅导入关卡参数到草稿（不改动音乐与勋章素材）">导入关卡参数</button>
+          <button id="reload-settings" class="btn-secondary" type="button">重新读取配置</button>
+        </div>
       </div>
 
       <form id="config-form" novalidate>
         <div class="admin-config-grid">
           <section class="admin-card glass-card">
-            <h2>地图与怪物</h2>
-            <p class="admin-caption">地图尺寸与追逐行为影响关卡压力。</p>
+            <h2>地图、怪物与冲刺</h2>
+            <p class="admin-caption">地图尺寸、怪物追逐行为与 Shift 冲刺蓄力共同决定关卡压力。</p>
             <div id="world-fields" class="admin-fields"></div>
           </section>
           <section class="admin-card glass-card">
@@ -122,7 +152,11 @@ const ADMIN_HTML = `
       <div class="admin-toolbar glass-card">
         <h2>音乐与勋章</h2>
         <p id="media-version" class="mono">素材 —</p>
-        <button id="reload-media" class="btn-secondary" type="button">重新读取配置</button>
+        <div class="admin-toolbar-actions">
+          <button id="export-media-config" class="btn-ghost btn-io-inline" type="button" title="仅导出背景音乐、音效与四档勋章链接配置">导出素材配置</button>
+          <button id="import-media-config" class="btn-ghost btn-io-inline" type="button" title="仅导入音乐与勋章素材到草稿（不改动关卡参数）">导入素材配置</button>
+          <button id="reload-media" class="btn-secondary" type="button">重新读取配置</button>
+        </div>
       </div>
       <p class="admin-caption">直接填写HTTPS资源链接或本站素材路径。音频需可直接访问，跨域音频源需允许CORS；音效最长30秒、背景音乐最长300秒、单文件不超过20MB。加载失败时回退默认素材。</p>
       <form id="media-form" novalidate>
@@ -304,9 +338,17 @@ export function mountAdminView(container: HTMLElement): MountedView {
     $('admin-version').textContent = `参数 R${saved.revision} / 成绩批次 ${saved.scoreEpoch}`;
   }
 
+  function paintTabDirtyDots(): void {
+    const cfgDot = container.querySelector<HTMLElement>('#tab-config-dirty');
+    const mediaDot = container.querySelector<HTMLElement>('#tab-media-dirty');
+    if (cfgDot) cfgDot.hidden = !isDirty();
+    if (mediaDot) mediaDot.hidden = !mediaEditor?.isDirty();
+  }
+
   function paintDirty(): void {
     $('config-dirty').textContent = isDirty() ? '有未保存的修改' : '未修改配置';
     $('save-settings').toggleAttribute('disabled', busy || !isDirty());
+    paintTabDirtyDots();
   }
 
   function paintSelection(): void {
@@ -340,6 +382,7 @@ export function mountAdminView(container: HTMLElement): MountedView {
     setBusy,
     confirm: confirmAction,
     status,
+    onDirtyChange: () => paintTabDirtyDots(),
     saved: (settings) => {
       if (saved) {
         saved.media = structuredClone(settings.media);
@@ -397,7 +440,7 @@ export function mountAdminView(container: HTMLElement): MountedView {
     if (!draft) return;
     const id = $('admin-difficulty') as HTMLSelectElement;
     const cfg = draft.difficulties[id.value as DifficultyId];
-    $('config-summary').textContent = `${cfg.cols} × ${cfg.rows} / ${cfg.hunters} 只怪物 / 候选道具 ${cfg.items}`;
+    $('config-summary').textContent = `${cfg.cols} × ${cfg.rows} / ${cfg.hunters} 只怪物 / 冲刺 ${cfg.sprintDuration}s / 候选道具 ${cfg.items}`;
     const sum = ITEM_TYPES.reduce((value, kind) => value + (cfg.itemWeights[kind] || 0), 0);
     const labels = ['冰冻', '加速', '穿墙'];
     $('item-weight-summary').textContent = sum
@@ -789,11 +832,151 @@ export function mountAdminView(container: HTMLElement): MountedView {
     });
   });
 
+  let pendingImportScope: ConfigExportScope = 'all';
+
+  function exportConfig(scope: ConfigExportScope): void {
+    if (!saved || !draft || busy) return;
+    try {
+      const candidate: GameSettings = structuredClone(saved);
+      if (scope === 'all' || scope === 'gameplay') {
+        candidate.difficulties = structuredClone(draft.difficulties);
+        candidate.medalWeights = { ...draft.medalWeights };
+        candidate.scoreRules = structuredClone(draft.scoreRules);
+      }
+      if (scope === 'all' || scope === 'media') {
+        candidate.media = validateMedia(mediaEditor.getDraft());
+      }
+      const jsonText = serializeSettingsExport(candidate, scope);
+      const filename = makeExportFilename(saved, scope);
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      const includesDirty =
+        (scope === 'all' && (isDirty() || mediaEditor.isDirty())) ||
+        (scope === 'gameplay' && isDirty()) ||
+        (scope === 'media' && mediaEditor.isDirty());
+      const scopeLabel = scope === 'all' ? '全部配置' : scope === 'gameplay' ? '关卡参数' : '素材配置';
+      const suffix = includesDirty ? '（包含当前未保存草稿）' : '';
+      status(`已导出${scopeLabel}：${filename}${suffix}`);
+      showUiNotice(`已导出${scopeLabel}${suffix}`);
+    } catch (error) {
+      const message = `导出失败：${(error as Error).message}`;
+      status(message, true);
+      showUiNotice(message, 'warn');
+    }
+  }
+
+  function openImportPicker(scope: ConfigExportScope): void {
+    if (!saved || !draft || busy) return;
+    pendingImportScope = scope;
+    const input = $('import-config-file') as HTMLInputElement;
+    input.value = '';
+    input.click();
+  }
+
+  async function importConfigFile(file: File, scope: ConfigExportScope): Promise<void> {
+    if (!saved || !draft || busy) return;
+    try {
+      if (file.size > MAX_CONFIG_IMPORT_BYTES) {
+        throw new Error('配置文件体积超过 512 KB 上限，请确认是否选择了正确的配置 JSON');
+      }
+      const rawText = await file.text();
+      const imported = parseSettingsImport(rawText, saved, scope);
+      const diff = summarizeConfigImportDiff(draft, mediaEditor.getDraft(), imported);
+
+      const title =
+        imported.scope === 'all'
+          ? '确认导入全部配置到草稿'
+          : imported.scope === 'gameplay'
+            ? '确认导入关卡参数到草稿'
+            : '确认导入音乐与勋章到草稿';
+
+      const metaParts: string[] = [`文件：${file.name}`];
+      if (imported.exportedAt) metaParts.push(`导出时间：${safeDate(imported.exportedAt)}`);
+      if (imported.sourceMeta?.revision !== undefined || imported.sourceMeta?.mediaRevision !== undefined) {
+        const revText = imported.sourceMeta.revision !== undefined ? `R${imported.sourceMeta.revision}` : '—';
+        const mediaText = imported.sourceMeta.mediaRevision !== undefined ? `M${imported.sourceMeta.mediaRevision}` : '—';
+        metaParts.push(`来源版本：${revText} / ${mediaText}`);
+      }
+
+      const overwriteWarn: string[] = [];
+      if (imported.gameplay && isDirty()) overwriteWarn.push('关卡参数');
+      if (imported.media && mediaEditor.isDirty()) overwriteWarn.push('音乐与勋章');
+
+      const descLines = [
+        metaParts.join(' · '),
+        '',
+        ...diff.lines,
+        '',
+        ...(overwriteWarn.length ? [`注意：当前「${overwriteWarn.join('、')}」有未保存修改，导入将覆盖这些草稿。`, ''] : []),
+        '导入仅写入当前表单草稿，不会立即发布线上。请核对预览后再点击「保存参数」或「保存素材」生效。',
+      ];
+
+      const accepted = await confirmAction(title, descLines.join('\n'));
+      if (!accepted || disposed || !draft) return;
+
+      if (imported.gameplay) {
+        draft.difficulties = structuredClone(imported.gameplay.difficulties);
+        draft.medalWeights = { ...imported.gameplay.medalWeights };
+        draft.scoreRules = structuredClone(imported.gameplay.scoreRules);
+        $('config-error').hidden = true;
+        paintFields();
+      }
+      if (imported.media) {
+        mediaEditor.importDraft(imported.media);
+      }
+      paintTabDirtyDots();
+
+      if (imported.scope === 'media' && activeTab !== 'media') {
+        switchTab('media');
+      } else if (imported.scope === 'gameplay' && activeTab !== 'config') {
+        switchTab('config');
+      } else if (imported.scope === 'all' && activeTab === 'records') {
+        switchTab('config');
+      }
+
+      const nextActions: string[] = [];
+      if (imported.gameplay && isDirty()) nextActions.push('「保存参数」');
+      if (imported.media && mediaEditor.isDirty()) nextActions.push('「保存素材」');
+      const actionHint = nextActions.length
+        ? `请核对后点击${nextActions.join(' / ')}正式生效。`
+        : '导入内容与线上当前配置一致，无需保存。';
+      const scopeLabel =
+        imported.scope === 'all' ? '全部配置' : imported.scope === 'gameplay' ? '关卡参数' : '音乐与勋章素材';
+      status(`已导入${scopeLabel}到草稿（${file.name}）。${actionHint}`);
+      showUiNotice(`已导入${scopeLabel}到草稿`);
+      uiAudio.play('click');
+    } catch (error) {
+      const message = `导入失败：${(error as Error).message}`;
+      status(message, true);
+      showUiNotice(message, 'warn');
+    }
+  }
+
   $('config-form').addEventListener('submit', (event) => {
     event.preventDefault();
     void save();
   });
   $('admin-difficulty').addEventListener('change', paintFields);
+  $('export-all-config').addEventListener('click', () => exportConfig('all'));
+  $('import-all-config').addEventListener('click', () => openImportPicker('all'));
+  $('export-gameplay-config').addEventListener('click', () => exportConfig('gameplay'));
+  $('import-gameplay-config').addEventListener('click', () => openImportPicker('gameplay'));
+  $('export-media-config').addEventListener('click', () => exportConfig('media'));
+  $('import-media-config').addEventListener('click', () => openImportPicker('media'));
+  ($('import-config-file') as HTMLInputElement).addEventListener('change', (event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) void importConfigFile(file, pendingImportScope);
+  });
   $('reload-settings').addEventListener('click', () => {
     void reloadSettings();
   });

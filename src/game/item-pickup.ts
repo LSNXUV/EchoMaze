@@ -9,6 +9,46 @@ const ITEM_MODEL_PATHS: Record<ItemKind, string> = {
 };
 
 const templateCache = new Map<ItemKind, Promise<THREE.Object3D>>();
+const resolvedTemplateCache = new Map<ItemKind, THREE.Object3D>();
+
+interface SharedItemPrimitives {
+  fbGeo: THREE.BufferGeometry;
+  padGeo: THREE.BufferGeometry;
+  collarGeo: THREE.BufferGeometry;
+  ringGeo: THREE.BufferGeometry;
+  glowGeo: THREE.BufferGeometry;
+  padMat: THREE.MeshStandardMaterial;
+  collarMat: THREE.MeshStandardMaterial;
+}
+
+let sharedPrimitives: SharedItemPrimitives | null = null;
+
+function getSharedPrimitives(): SharedItemPrimitives {
+  if (!sharedPrimitives) {
+    sharedPrimitives = {
+      fbGeo: new THREE.OctahedronGeometry(0.30, 0),
+      padGeo: new THREE.CylinderGeometry(0.39, 0.46, 0.055, 8),
+      collarGeo: new THREE.CylinderGeometry(0.28, 0.34, 0.032, 8),
+      ringGeo: new THREE.TorusGeometry(0.355, 0.011, 10, 36),
+      glowGeo: new THREE.CircleGeometry(0.52, 24),
+      padMat: new THREE.MeshStandardMaterial({
+        color: '#20242c',
+        metalness: 0.90,
+        roughness: 0.24,
+        envMapIntensity: 1.5,
+        flatShading: true,
+      }),
+      collarMat: new THREE.MeshStandardMaterial({
+        color: '#343b47',
+        metalness: 0.92,
+        roughness: 0.20,
+        envMapIntensity: 1.6,
+        flatShading: true,
+      }),
+    };
+  }
+  return sharedPrimitives;
+}
 
 function loadItemTemplate(kind: ItemKind): Promise<THREE.Object3D> {
   let cached = templateCache.get(kind);
@@ -31,15 +71,24 @@ function loadItemTemplate(kind: ItemKind): Promise<THREE.Object3D> {
         geo.translate(-center.x, -center.y, -center.z);
         geo.scale(scale, scale, scale);
         geo.computeBoundingBox();
+        geo.computeBoundingSphere();
         const mesh = new THREE.Mesh(geo, obj.material);
         mesh.name = obj.name;
         normalized.add(mesh);
       });
+      resolvedTemplateCache.set(kind, normalized);
       return normalized;
     });
     templateCache.set(kind, cached);
   }
   return cached;
+}
+
+/** Pre-fetch all pickup GLB templates once at startup so level builds attach synchronously. */
+export function preloadItemTemplates(): void {
+  (['freeze', 'speed', 'phase'] as const).forEach((kind) => {
+    void loadItemTemplate(kind).catch(() => {});
+  });
 }
 
 /**
@@ -58,17 +107,27 @@ export class ItemPickup {
   readonly row: number;
   collected = false;
 
+  private readonly visualsRoot = new THREE.Group();
   private readonly artifactRoot = new THREE.Group();
   private readonly fallbackMesh: THREE.Mesh;
   private readonly padBase: THREE.Mesh;
   private readonly padCollar: THREE.Mesh;
   private readonly ring: THREE.Mesh;
   private readonly floorGlow: THREE.Mesh;
-  private readonly keyLight: THREE.PointLight;
+  /** Light color & dynamic intensity fed into the fixed-size scene PointLight pool. */
+  readonly lightColor: THREE.Color;
+  private lightIntensity = 4.2;
 
   private readonly baseY = 0.96;
   private time: number;
   private disposed = false;
+  private collecting = false;
+  private collectElapsed = 0;
+  private collectStartY = 0;
+  private collectOnDone: (() => void) | null = null;
+  private static readonly LIGHT_OFFSET_X = 0.48;
+  private static readonly LIGHT_OFFSET_Y = 0.68;
+  private static readonly LIGHT_OFFSET_Z = 0.52;
 
   private spinCore: THREE.Object3D | null = null;
   private spinOuter: THREE.Object3D | null = null;
@@ -87,11 +146,12 @@ export class ItemPickup {
 
     const def = ITEMS[kind];
     const color = new THREE.Color(def.color);
+    const prims = getSharedPrimitives();
 
-    this.group.add(this.artifactRoot);
+    this.group.add(this.visualsRoot);
+    this.visualsRoot.add(this.artifactRoot);
 
     // Lightweight faceted fallback crystal while the GLB artifact finishes fetching.
-    const fbGeo = new THREE.OctahedronGeometry(0.30, 0);
     const fbMat = new THREE.MeshStandardMaterial({
       color,
       emissive: color,
@@ -100,40 +160,21 @@ export class ItemPickup {
       metalness: 0.25,
       flatShading: true,
     });
-    this.fallbackMesh = new THREE.Mesh(fbGeo, fbMat);
+    this.fallbackMesh = new THREE.Mesh(prims.fbGeo, fbMat);
     this.artifactRoot.add(this.fallbackMesh);
-    this.localDisposables.push(fbGeo, fbMat);
+    this.localDisposables.push(fbMat);
 
     // Sleek, low-profile machined gunmetal octagonal base pad resting cleanly at y = 0
-    const padGeo = new THREE.CylinderGeometry(0.39, 0.46, 0.055, 8);
-    const padMat = new THREE.MeshStandardMaterial({
-      color: '#20242c',
-      metalness: 0.90,
-      roughness: 0.24,
-      envMapIntensity: 1.5,
-      flatShading: true,
-    });
-    this.padBase = new THREE.Mesh(padGeo, padMat);
+    this.padBase = new THREE.Mesh(prims.padGeo, prims.padMat);
     this.padBase.position.y = -this.baseY + 0.028;
-    this.group.add(this.padBase);
-    this.localDisposables.push(padGeo, padMat);
+    this.visualsRoot.add(this.padBase);
 
     // Stepped inner machined steel collar
-    const collarGeo = new THREE.CylinderGeometry(0.28, 0.34, 0.032, 8);
-    const collarMat = new THREE.MeshStandardMaterial({
-      color: '#343b47',
-      metalness: 0.92,
-      roughness: 0.20,
-      envMapIntensity: 1.6,
-      flatShading: true,
-    });
-    this.padCollar = new THREE.Mesh(collarGeo, collarMat);
+    this.padCollar = new THREE.Mesh(prims.collarGeo, prims.collarMat);
     this.padCollar.position.y = -this.baseY + 0.064;
-    this.group.add(this.padCollar);
-    this.localDisposables.push(collarGeo, collarMat);
+    this.visualsRoot.add(this.padCollar);
 
     // Razor-crisp thin glowing accent torus inlay seated cleanly around the emitter collar
-    const ringGeo = new THREE.TorusGeometry(0.355, 0.011, 12, 48);
     const ringMat = new THREE.MeshStandardMaterial({
       color,
       emissive: color,
@@ -141,15 +182,14 @@ export class ItemPickup {
       roughness: 0.15,
       metalness: 0.1,
     });
-    this.ring = new THREE.Mesh(ringGeo, ringMat);
+    this.ring = new THREE.Mesh(prims.ringGeo, ringMat);
     this.ring.rotation.x = Math.PI / 2;
     this.ring.position.y = -this.baseY + 0.060;
-    this.group.add(this.ring);
+    this.visualsRoot.add(this.ring);
     this.emissiveMaterials.push({ mat: ringMat, base: 1.35 });
-    this.localDisposables.push(ringGeo, ringMat);
+    this.localDisposables.push(ringMat);
 
     // Subtle crisp floor contact glow (low opacity so it never washes out silhouettes)
-    const glowGeo = new THREE.CircleGeometry(0.52, 32);
     const glowMat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
@@ -157,83 +197,110 @@ export class ItemPickup {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.floorGlow = new THREE.Mesh(glowGeo, glowMat);
+    this.floorGlow = new THREE.Mesh(prims.glowGeo, glowMat);
     this.floorGlow.rotation.x = -Math.PI / 2;
     this.floorGlow.position.y = -this.baseY + 0.010;
-    this.group.add(this.floorGlow);
-    this.localDisposables.push(glowGeo, glowMat);
+    this.visualsRoot.add(this.floorGlow);
+    this.localDisposables.push(glowMat);
 
-    // Offset exterior raking key light so outer metallic fins, cages & facets catch crisp highlights!
-    this.keyLight = new THREE.PointLight(color.clone().lerp(new THREE.Color('#ffffff'), 0.32), 4.2, 6.8, 2);
-    this.keyLight.position.set(0.48, 0.68, 0.52);
-    this.group.add(this.keyLight);
+    // Offset exterior raking key light spec — bound dynamically to the game's fixed-size
+    // PointLight pool so NUM_POINT_LIGHTS stays tiny and constant across every level & pickup.
+    this.lightColor = color.clone().lerp(new THREE.Color('#ffffff'), 0.32);
 
-    void this.loadArtifact(color);
+    const cached = resolvedTemplateCache.get(this.kind);
+    if (cached) {
+      this.attachArtifact(cached, color);
+    } else {
+      void this.loadArtifact(color);
+    }
+  }
+
+  /** Desired pooled PointLight intensity (0 once collected & vanished). */
+  get activeLightIntensity(): number {
+    if (this.disposed || !this.group.visible || !this.visualsRoot.visible) return 0;
+    return this.lightIntensity;
+  }
+
+  /** World-space position of this item's raking highlight light. */
+  getLightWorldPosition(target: THREE.Vector3): THREE.Vector3 {
+    return target.set(
+      this.group.position.x + ItemPickup.LIGHT_OFFSET_X,
+      this.group.position.y + ItemPickup.LIGHT_OFFSET_Y,
+      this.group.position.z + ItemPickup.LIGHT_OFFSET_Z,
+    );
+  }
+
+  private attachArtifact(template: THREE.Object3D, accentColor: THREE.Color): void {
+    const clone = template.clone(true);
+    clone.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      // Keep default frustumCulled = true (bounding spheres are precomputed on normalized geometry)
+      // so off-screen items cost 0 GPU draw calls & 0 vertex shading.
+      const name = obj.name.toLowerCase();
+
+      const rawMat = obj.material as THREE.MeshStandardMaterial;
+      const mat = rawMat.clone();
+      this.clonedMaterials.push(mat);
+      const matName = mat.name.toLowerCase();
+
+      const isGlowTrim = name.includes('accent') || matName.includes('glow');
+      const isCrystalCore =
+        name.includes('core') ||
+        matName.includes('crystal') ||
+        matName.includes('plasma') ||
+        matName.includes('amethyst');
+
+      if (isGlowTrim) {
+        mat.emissive.copy(accentColor).lerp(new THREE.Color('#ffffff'), 0.28);
+        mat.emissiveIntensity = 1.25;
+        mat.roughness = 0.14;
+        mat.metalness = 0.1;
+        this.emissiveMaterials.push({ mat, base: 1.25 });
+      } else if (isCrystalCore) {
+        // Crisp faceted jewel core: high specular contrast + controlled emissive so every facet edge pops!
+        mat.flatShading = true;
+        mat.roughness = 0.08;
+        mat.metalness = 0.18;
+        mat.envMapIntensity = 1.95;
+        mat.emissive.copy(accentColor);
+        mat.emissiveIntensity = 0.62;
+        mat.needsUpdate = true;
+        this.emissiveMaterials.push({ mat, base: 0.62 });
+      } else {
+        // Precision machined metal cage / fins / gimbals: deep contrast + gleaming IBL highlights, zero muddy glow wash!
+        mat.metalness = Math.max(0.86, mat.metalness);
+        mat.roughness = Math.min(0.24, Math.max(0.14, mat.roughness));
+        mat.envMapIntensity = 1.75;
+        mat.emissive.copy(accentColor).multiplyScalar(0.12);
+        mat.emissiveIntensity = 0.08;
+        this.emissiveMaterials.push({ mat, base: 0.08 });
+      }
+      obj.material = mat;
+
+      if (name.includes('core')) this.spinCore = obj;
+      else if (name.includes('outer_gimbal') || name.includes('orbit_ring')) this.spinOuter = obj;
+      else if (name.includes('inner_gimbal')) this.spinInner = obj;
+    });
+
+    this.artifactRoot.remove(this.fallbackMesh);
+    this.artifactRoot.add(clone);
   }
 
   private async loadArtifact(accentColor: THREE.Color): Promise<void> {
     try {
       const template = await loadItemTemplate(this.kind);
       if (this.disposed) return;
-
-      const clone = template.clone(true);
-      clone.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) return;
-        obj.frustumCulled = false;
-        const name = obj.name.toLowerCase();
-
-        const rawMat = obj.material as THREE.MeshStandardMaterial;
-        const mat = rawMat.clone();
-        this.clonedMaterials.push(mat);
-        const matName = mat.name.toLowerCase();
-
-        const isGlowTrim = name.includes('accent') || matName.includes('glow');
-        const isCrystalCore =
-          name.includes('core') ||
-          matName.includes('crystal') ||
-          matName.includes('plasma') ||
-          matName.includes('amethyst');
-
-        if (isGlowTrim) {
-          mat.emissive.copy(accentColor).lerp(new THREE.Color('#ffffff'), 0.28);
-          mat.emissiveIntensity = 1.25;
-          mat.roughness = 0.14;
-          mat.metalness = 0.1;
-          this.emissiveMaterials.push({ mat, base: 1.25 });
-        } else if (isCrystalCore) {
-          // Crisp faceted jewel core: high specular contrast + controlled emissive so every facet edge pops!
-          mat.flatShading = true;
-          mat.roughness = 0.08;
-          mat.metalness = 0.18;
-          mat.envMapIntensity = 1.95;
-          mat.emissive.copy(accentColor);
-          mat.emissiveIntensity = 0.62;
-          mat.needsUpdate = true;
-          this.emissiveMaterials.push({ mat, base: 0.62 });
-        } else {
-          // Precision machined metal cage / fins / gimbals: deep contrast + gleaming IBL highlights, zero muddy glow wash!
-          mat.metalness = Math.max(0.86, mat.metalness);
-          mat.roughness = Math.min(0.24, Math.max(0.14, mat.roughness));
-          mat.envMapIntensity = 1.75;
-          mat.emissive.copy(accentColor).multiplyScalar(0.12);
-          mat.emissiveIntensity = 0.08;
-          this.emissiveMaterials.push({ mat, base: 0.08 });
-        }
-        obj.material = mat;
-
-        if (name.includes('core')) this.spinCore = obj;
-        else if (name.includes('outer_gimbal') || name.includes('orbit_ring')) this.spinOuter = obj;
-        else if (name.includes('inner_gimbal')) this.spinInner = obj;
-      });
-
-      this.artifactRoot.remove(this.fallbackMesh);
-      this.artifactRoot.add(clone);
+      this.attachArtifact(template, accentColor);
     } catch (error) {
       console.warn(`[Echo Maze] Failed to load pickup model ${this.kind}:`, error);
     }
   }
 
   update(delta: number, elapsed: number): void {
+    if (this.collecting) {
+      this.updateCollect(delta);
+      return;
+    }
     if (this.collected) return;
     this.time += delta;
 
@@ -264,61 +331,80 @@ export class ItemPickup {
       entry.mat.emissiveIntensity = entry.base * (0.88 + shimmer * 0.28);
     }
     (this.floorGlow.material as THREE.MeshBasicMaterial).opacity = 0.065 + shimmer * 0.045;
-    this.keyLight.intensity = 3.6 + shimmer * 1.1;
+    this.lightIntensity = 3.6 + shimmer * 1.1;
     void elapsed;
   }
 
-  /** Pop + rise + fade when claimed by player or hunter. */
+  private updateCollect(delta: number): void {
+    const duration = 0.28;
+    this.collectElapsed += delta;
+    const k = Math.min(1, this.collectElapsed / duration);
+
+    // Pop up + rapid spin + emissive flash + sleek shrink-out while keeping all
+    // PBR materials opaque (never flipping material.transparent avoids #define OPAQUE
+    // shader recompilation on pickup).
+    const rise = 1 - (1 - k) * (1 - k);
+    this.artifactRoot.position.y = this.collectStartY + rise * 1.05;
+    this.artifactRoot.rotation.y += delta * 11.5;
+
+    const popEnd = 0.28;
+    const artifactScale =
+      k <= popEnd
+        ? 1 + 0.28 * (k / popEnd)
+        : Math.max(0.001, 1.28 * (1 - ((k - popEnd) / (1 - popEnd)) ** 1.6));
+    this.artifactRoot.scale.setScalar(artifactScale);
+
+    const ringScale = k < 0.45 ? 1 + (k / 0.45) * 0.45 : Math.max(0.001, 1.45 * (1 - (k - 0.45) / 0.55));
+    this.ring.scale.setScalar(ringScale);
+    const padScale = k < 0.4 ? 1 : Math.max(0.001, 1 - (k - 0.4) / 0.6);
+    this.padBase.scale.setScalar(padScale);
+    this.padCollar.scale.setScalar(padScale);
+
+    const flash = k <= popEnd ? 1 + 1.15 * (k / popEnd) : Math.max(0, 2.15 * (1 - (k - popEnd) / (1 - popEnd)));
+    for (const entry of this.emissiveMaterials) {
+      entry.mat.emissiveIntensity = entry.base * flash;
+    }
+    (this.floorGlow.material as THREE.MeshBasicMaterial).opacity = (1 - k) * 0.14;
+    this.lightIntensity = Math.max(0, (1 - k) ** 1.35 * 4.8);
+
+    if (k >= 1) {
+      this.collecting = false;
+      this.visualsRoot.visible = false;
+      this.lightIntensity = 0;
+      const done = this.collectOnDone;
+      this.collectOnDone = null;
+      done?.();
+    }
+  }
+
+  /** Pop + rise + flash-vanish when claimed by player or hunter (driven by update(delta)). */
   animateCollect(onDone: () => void): void {
+    if (this.collected) return;
     this.collected = true;
-    const startY = this.artifactRoot.position.y;
-    const start = performance.now();
-    const duration = 280;
-
-    const tick = (): void => {
-      if (this.disposed) return;
-      const k = Math.min(1, (performance.now() - start) / duration);
-      this.artifactRoot.position.y = startY + k * 1.05;
-      this.artifactRoot.scale.setScalar(1 + 0.65 * k);
-      this.artifactRoot.rotation.y += 0.18;
-
-      for (const mat of this.clonedMaterials) {
-        mat.transparent = true;
-        mat.opacity = 1 - k;
-      }
-      const fbMat = this.fallbackMesh.material as THREE.MeshStandardMaterial;
-      fbMat.transparent = true;
-      fbMat.opacity = 1 - k;
-      (this.ring.material as THREE.MeshStandardMaterial).transparent = true;
-      (this.ring.material as THREE.MeshStandardMaterial).opacity = 1 - k;
-      (this.floorGlow.material as THREE.MeshBasicMaterial).opacity = (1 - k) * 0.09;
-      this.keyLight.intensity = (1 - k) * 3.8;
-      if (k < 1) {
-        requestAnimationFrame(tick);
-      } else {
-        this.group.visible = false;
-        onDone();
-      }
-    };
-    requestAnimationFrame(tick);
+    this.collecting = true;
+    this.collectElapsed = 0;
+    this.collectStartY = this.artifactRoot.position.y;
+    this.collectOnDone = onDone;
   }
 
   reset(): void {
     this.collected = false;
-    this.group.visible = true;
+    this.collecting = false;
+    this.collectElapsed = 0;
+    this.collectOnDone = null;
+    this.visualsRoot.visible = true;
     this.artifactRoot.scale.setScalar(1);
     this.artifactRoot.position.y = 0;
-    for (const mat of this.clonedMaterials) {
-      mat.opacity = 1;
-      mat.transparent = false;
-    }
-    const ringMat = this.ring.material as THREE.MeshStandardMaterial;
-    ringMat.opacity = 1;
-    ringMat.transparent = false;
+    this.ring.scale.setScalar(1);
+    this.padBase.scale.setScalar(1);
+    this.padCollar.scale.setScalar(1);
+    this.lightIntensity = 4.2;
   }
 
   dispose(): void {
     this.disposed = true;
+    this.collecting = false;
+    this.collectOnDone = null;
     this.clonedMaterials.forEach((m) => m.dispose());
     this.clonedMaterials.length = 0;
     this.emissiveMaterials.length = 0;

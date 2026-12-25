@@ -45,12 +45,14 @@ export class Hunter {
   private repathTimer = 0;
   private rng: () => number = createSeededRandom(7);
   private model!: MilkDragonModel;
+  private readonly hunterIndex: number;
   private time = 0;
   private frozen = 0;
   private lastPos = new THREE.Vector3();
   private currentSpeedMps = 0;
 
   constructor(index: number) {
+    this.hunterIndex = index;
     this.model = new MilkDragonModel();
     this.model.group.name = `hunter-${index}`;
     this.group.add(this.model.group);
@@ -77,7 +79,8 @@ export class Hunter {
     this.patrolTarget = null;
     this.lastKnown = null;
     this.memoryRemaining = 0;
-    this.repathTimer = 0;
+    // Stagger repath timers across hunters so Hard (5 hunters) never runs 5 BFS calls on the same frame.
+    this.repathTimer = (this.hunterIndex % 5) * 0.09;
     this.frozen = 0;
     this.pulseBoostRemaining = 0;
     this.itemSpeedRemaining = 0;
@@ -91,6 +94,28 @@ export class Hunter {
   get modelReady(): Promise<void> { return this.model.loaded; }
   get currentSpeed(): number { return this.currentSpeedMps; }
   get gaitState(): 'idle' | 'walk' | 'run' | 'jumpscare' { return this.model.gaitState; }
+
+  /** Toggle skinned mesh visibility when outside the camera frustum. */
+  setRenderVisible(visible: boolean): void {
+    this.model.setRenderVisible(visible);
+  }
+
+  /** Populate world-space coordinates & intensity for EchoMazeGame's pooled hunter PointLights. */
+  writePooledLights(bodyLight: THREE.PointLight, rimLight: THREE.PointLight): void {
+    const yaw = this.group.rotation.y;
+    const sin = Math.sin(yaw);
+    const cos = Math.cos(yaw);
+    const px = this.position.x;
+    const pz = this.position.z;
+    // Local offsets (0, 1.52, 1.32) and (0, 2.05, -0.95) rotated by group.rotation.y.
+    bodyLight.position.set(px + sin * 1.32, 1.52, pz + cos * 1.32);
+    bodyLight.color.copy(this.model.bodyLightColor);
+    bodyLight.intensity = this.model.bodyLightIntensity;
+
+    rimLight.position.set(px - sin * 0.95, 2.05, pz - cos * 0.95);
+    rimLight.color.copy(this.model.rimLightColor);
+    rimLight.intensity = this.model.rimLightIntensity;
+  }
 
   /** True while the hunter is surging because it heard an echo. */
   get isSurging(): boolean {
@@ -132,6 +157,7 @@ export class Hunter {
   /** Pose the hunter explicitly for deterministic verification / QA states. */
   previewLocomotion(speedMps: number, elapsedSeconds: number, surging = false): void {
     this.currentSpeedMps = speedMps;
+    this.model.setRenderVisible(true);
     this.model.endJumpscare();
     const step = 1 / 60;
     const steps = Math.max(1, Math.round(elapsedSeconds / step));

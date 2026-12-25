@@ -25,6 +25,7 @@ export interface WorldHandles {
 }
 
 let exitGateTemplatePromise: Promise<THREE.Object3D> | null = null;
+let resolvedExitGateTemplate: THREE.Object3D | null = null;
 
 function loadExitGateTemplate(): Promise<THREE.Object3D> {
   if (!exitGateTemplatePromise) {
@@ -40,10 +41,12 @@ function loadExitGateTemplate(): Promise<THREE.Object3D> {
         geo.applyMatrix4(obj.matrixWorld);
         geo.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
         geo.computeBoundingBox();
+        geo.computeBoundingSphere();
         const mesh = new THREE.Mesh(geo, obj.material);
         mesh.name = obj.name;
         normalized.add(mesh);
       });
+      resolvedExitGateTemplate = normalized;
       return normalized;
     });
   }
@@ -55,22 +58,55 @@ function createContactMap(level: Level): THREE.DataTexture {
   const width = level.cols * 8;
   const height = level.rows * 8;
   const data = new Uint8Array(width * height * 4);
+  const halfT = WALL_THICKNESS / 2;
+  const worldW = level.cols * CELL;
+  const worldH = level.rows * CELL;
+  const halfW = worldW * 0.5;
+  const halfH = worldH * 0.5;
+  const segments = level.wallSegments;
+  const segCount = segments.length;
+  // Pre-unpack segments into flat typed arrays and skip distant segments (at d >= 1.6m
+  // exp(-d * 3.6) < 0.003, which rounds identically to 255).
+  const maxD = 1.6;
+  const maxD2 = maxD * maxD;
+  const ax = new Float32Array(segCount);
+  const bx = new Float32Array(segCount);
+  const az = new Float32Array(segCount);
+  const bz = new Float32Array(segCount);
+  for (let i = 0; i < segCount; i += 1) {
+    const s = segments[i];
+    if (s.axis === 'x') {
+      ax[i] = s.start;
+      bx[i] = s.end;
+      az[i] = s.fixed - halfT;
+      bz[i] = s.fixed + halfT;
+    } else {
+      ax[i] = s.fixed - halfT;
+      bx[i] = s.fixed + halfT;
+      az[i] = s.start;
+      bz[i] = s.end;
+    }
+  }
+
   for (let row = 0; row < height; row += 1) {
+    const z = ((row + 0.5) / height) * worldH - halfH;
     for (let col = 0; col < width; col += 1) {
-      const x = ((col + 0.5) / width) * level.cols * CELL - (level.cols * CELL) / 2;
-      const z = ((row + 0.5) / height) * level.rows * CELL - (level.rows * CELL) / 2;
-      let distance = Infinity;
-      for (const wall of level.wallSegments) {
-        const along = wall.axis === 'x' ? x : z;
-        const normal = wall.axis === 'x' ? z : x;
-        const da = Math.max(wall.start - along, 0, along - wall.end);
-        const dn = Math.max(0, Math.abs(normal - wall.fixed) - WALL_THICKNESS / 2);
-        distance = Math.min(distance, Math.hypot(da, dn));
+      const x = ((col + 0.5) / width) * worldW - halfW;
+      let minD2 = maxD2;
+      for (let i = 0; i < segCount; i += 1) {
+        const dz = z < az[i] ? az[i] - z : z > bz[i] ? z - bz[i] : 0;
+        if (dz * dz >= minD2) continue;
+        const dx = x < ax[i] ? ax[i] - x : x > bx[i] ? x - bx[i] : 0;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minD2) {
+          minD2 = d2;
+          if (minD2 === 0) break;
+        }
       }
-      const value = Math.round((0.37 + 0.63 * (1 - Math.exp(-distance * 3.6))) * 255);
-      const i = (row * width + col) * 4;
-      data[i] = data[i + 1] = data[i + 2] = value;
-      data[i + 3] = 255;
+      const value = minD2 >= maxD2 ? 255 : Math.round((0.37 + 0.63 * (1 - Math.exp(-Math.sqrt(minD2) * 3.6))) * 255);
+      const idx = (row * width + col) * 4;
+      data[idx] = data[idx + 1] = data[idx + 2] = value;
+      data[idx + 3] = 255;
     }
   }
   const map = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
@@ -124,10 +160,10 @@ function addServiceKit(
   group.add(base, cornice);
 
   // 2. Twin overhead industrial conduit pipes with periodic machined steel flange couplings
-  const pipeGeometry = new THREE.CylinderGeometry(0.068, 0.068, 1, 12);
-  const flangeGeometry = new THREE.CylinderGeometry(0.098, 0.098, 0.09, 12);
+  const pipeGeometry = new THREE.CylinderGeometry(0.068, 0.068, 1, 8, 1, true);
+  const flangeGeometry = new THREE.CylinderGeometry(0.098, 0.098, 0.09, 8);
   const supportGeometry = new THREE.BoxGeometry(1, 0.10, 0.13);
-  const dropRodGeometry = new THREE.CylinderGeometry(0.018, 0.018, 0.24, 6);
+  const dropRodGeometry = new THREE.CylinderGeometry(0.018, 0.018, 0.24, 5, 1, true);
   geometry.push(pipeGeometry, flangeGeometry, supportGeometry, dropRodGeometry);
 
   const positions = Array.from({ length: level.cols }, (_, col) => (col - (level.cols - 1) / 2) * CELL);
@@ -297,53 +333,61 @@ export function buildWorld(level: Level, maxAnisotropy = 16): WorldHandles {
   const gateEmissives: Array<{ mat: THREE.MeshStandardMaterial; base: number }> = [];
   let disposed = false;
 
-  void loadExitGateTemplate()
-    .then((template) => {
-      if (disposed) return;
-      const gateClone = template.clone(true);
-      gateClone.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) return;
-        obj.frustumCulled = false;
-        const name = obj.name.toLowerCase();
-        const rawMat = obj.material as THREE.MeshStandardMaterial;
-        const mat = rawMat.clone();
-        extraDisposables.push(mat);
+  const attachGateTemplate = (template: THREE.Object3D): void => {
+    const gateClone = template.clone(true);
+    gateClone.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      // Bounding spheres are precomputed on normalized geometry so Three.js culls the gate when off-screen.
+      const name = obj.name.toLowerCase();
+      const rawMat = obj.material as THREE.MeshStandardMaterial;
+      const mat = rawMat.clone();
+      extraDisposables.push(mat);
 
-        if (name.includes('beacon') || mat.name.toLowerCase().includes('beacon')) {
-          // Crisp faceted glowing golden extraction crystal (no blown-out wash!)
-          mat.flatShading = true;
-          mat.roughness = 0.08;
-          mat.metalness = 0.20;
-          mat.envMapIntensity = 1.85;
-          mat.emissive.set('#ffaa2b');
-          mat.emissiveIntensity = 0.85;
-          mat.needsUpdate = true;
-          gateEmissives.push({ mat, base: 0.85 });
-        } else if (name.includes('amber') || mat.name.toLowerCase().includes('glow')) {
-          mat.emissive.set('#ffaa2b');
-          mat.emissiveIntensity = 1.25;
-          mat.roughness = 0.16;
-          gateEmissives.push({ mat, base: 1.25 });
-        } else {
-          // Precision brushed gunmetal & bronze-steel pylons lit crisply by studio IBL + raking lights
-          mat.metalness = 0.86;
-          mat.roughness = 0.25;
-          mat.envMapIntensity = 1.55;
-          mat.emissive.set('#2a241d');
-          mat.emissiveIntensity = 0.14;
-        }
-        obj.material = mat;
+      if (name.includes('beacon') || mat.name.toLowerCase().includes('beacon')) {
+        // Crisp faceted glowing golden extraction crystal (no blown-out wash!)
+        mat.flatShading = true;
+        mat.roughness = 0.08;
+        mat.metalness = 0.20;
+        mat.envMapIntensity = 1.85;
+        mat.emissive.set('#ffaa2b');
+        mat.emissiveIntensity = 0.85;
+        mat.needsUpdate = true;
+        gateEmissives.push({ mat, base: 0.85 });
+      } else if (name.includes('amber') || mat.name.toLowerCase().includes('glow')) {
+        mat.emissive.set('#ffaa2b');
+        mat.emissiveIntensity = 1.25;
+        mat.roughness = 0.16;
+        gateEmissives.push({ mat, base: 1.25 });
+      } else {
+        // Precision brushed gunmetal & bronze-steel pylons lit crisply by studio IBL + raking lights
+        mat.metalness = 0.86;
+        mat.roughness = 0.25;
+        mat.envMapIntensity = 1.55;
+        mat.emissive.set('#2a241d');
+        mat.emissiveIntensity = 0.14;
+      }
+      obj.material = mat;
 
-        if (name.includes('beacon_crystal')) {
-          beaconCrystal = obj;
-        }
-      });
-      exitGroup.remove(fallbackGroup);
-      exitGroup.add(gateClone);
-    })
-    .catch((error) => {
-      console.warn('[Echo Maze] Failed to load exit-gate.glb:', error);
+      if (name.includes('beacon_crystal')) {
+        beaconCrystal = obj;
+      }
     });
+    exitGroup.remove(fallbackGroup);
+    exitGroup.add(gateClone);
+  };
+
+  if (resolvedExitGateTemplate) {
+    attachGateTemplate(resolvedExitGateTemplate);
+  } else {
+    void loadExitGateTemplate()
+      .then((template) => {
+        if (disposed) return;
+        attachGateTemplate(template);
+      })
+      .catch((error) => {
+        console.warn('[Echo Maze] Failed to load exit-gate.glb:', error);
+      });
+  }
 
   group.add(exitGroup);
 
