@@ -14,11 +14,27 @@ const DECLARATIONS = `
   uniform vec2 uWorldSize;
   ${VISIBILITY_GLSL}
   vec2 industrialAtlasUv() {
-    // Stay inside a tile, including at mip transitions; periodic grain has no seam.
+    // Stay strictly inside the selected atlas quadrant even at higher mip levels.
     vec2 inset = vec2(${(1.5 / ATLAS_SIZE).toFixed(7)});
     return uTileOffset + inset + fract(vIndustrialUv) * (0.5 - 2.0 * inset);
   }
+  vec4 sampleIndustrialAtlas(sampler2D tex) {
+    // Supply continuous screen-space derivatives to textureGrad so hardware mipmap
+    // & anisotropic filtering never spike at fract() wrap seams, with a mild
+    // sharpen bias (-0.28 LOD) so receding corridor walls & floors stay crisp.
+    vec2 dx = dFdx(vIndustrialUv) * 0.41;
+    vec2 dy = dFdy(vIndustrialUv) * 0.41;
+    return textureGrad(tex, industrialAtlasUv(), dx, dy);
+  }
+  float macroBreakup(vec3 p) {
+    // Smooth, non-repeating multi-wavelength world modulation so long corridors
+    // never show uniform tile repetition while preserving sharp local panel seams.
+    float w1 = sin(p.x * 0.27 + p.z * 0.19) * cos(p.z * 0.31 - p.x * 0.13);
+    float w2 = sin(p.x * 0.63 - p.z * 0.51 + p.y * 0.45);
+    return w1 * 0.6 + w2 * 0.4;
+  }
 `;
+
 const VERTEX_PATCH = `
   vec4 industrialWorld = vec4(transformed, 1.0);
   #ifdef USE_INSTANCING
@@ -35,33 +51,55 @@ const VERTEX_PATCH = `
   }
   vNormalMapUv = vIndustrialUv;
 `;
+
 const SURFACE_PATCH = `
-  diffuseColor *= texture2D(map, industrialAtlasUv());
+  diffuseColor *= sampleIndustrialAtlas(map);
+  float macroVar = macroBreakup(vIndustrialPosition);
+  diffuseColor.rgb *= 1.0 + macroVar * 0.08;
   if (uIndustrialRole < 0.5) {
-    float foot = 1.0 - smoothstep(0.06, 0.48, vIndustrialPosition.y);
-    float top = 1.0 - smoothstep(0.02, 0.28, ${WALL_HEIGHT.toFixed(2)} - vIndustrialPosition.y);
-    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.42, 0.40, 0.36), foot * 0.82 + top * 0.32);
+    // Grounded architectural base grime + subtle cornice shadow near ceiling
+    float foot = 1.0 - smoothstep(0.04, 0.38, vIndustrialPosition.y);
+    float top = 1.0 - smoothstep(0.02, 0.26, ${WALL_HEIGHT.toFixed(2)} - vIndustrialPosition.y);
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.48, 0.47, 0.45), foot * 0.68 + top * 0.34);
   }
 `;
+
+const ROUGHNESS_PATCH = `
+  float roughnessFactor = roughness * sampleIndustrialAtlas(roughnessMap).g;
+  roughnessFactor = clamp(roughnessFactor - macroBreakup(vIndustrialPosition * 1.35) * 0.08, 0.16, 0.98);
+`;
+
 const NORMAL_PATCH = `
-  vec3 mapN = texture2D(normalMap, industrialAtlasUv()).xyz * 2.0 - 1.0;
+  vec3 mapN = sampleIndustrialAtlas(normalMap).xyz * 2.0 - 1.0;
   mapN.xy *= normalScale;
   normal = normalize(tbn * mapN);
 `;
 
 const LIGHTING_PATCH = `
-  // Virtual near-field light feeds the standard rough-surface BRDF. No scene
-  // light can leak past the final reveal mask or reveal hidden wall fragments.
-  vec3 keyWorld = uPlayerPos + vec3(0.16, 0.30, 0.04);
+  // Virtual near-field tactical headlamp feeds the PBR BRDF cleanly. No real scene
+  // light leaks past the final reveal mask or illuminates hidden corridor fragments.
+  vec3 keyWorld = uPlayerPos + vec3(0.14, 0.24, 0.04);
   vec3 keyView = (viewMatrix * vec4(keyWorld, 1.0)).xyz;
   float keyDistance = length(keyWorld - vIndustrialPosition);
   IncidentLight industrialKey;
   industrialKey.direction = normalize(keyView - geometryPosition);
-  industrialKey.color = vec3(1.0, 0.97, 0.90) * (2.8 / (1.0 + keyDistance * keyDistance * 0.13));
+  industrialKey.color = vec3(1.0, 0.96, 0.90) * (3.25 / (1.0 + keyDistance * keyDistance * 0.12));
   industrialKey.visible = true;
   RE_Direct(industrialKey, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
-  float scanned = echoBrightness(distance(vIndustrialPosition.xz, uEchoOrigin.xz));
-  reflectedLight.indirectDiffuse += diffuseColor.rgb * (0.09 + scanned * 0.56);
+
+  // Crisp cool overhead bounce fill so beveled panels, coffered ceilings & steel pipes read sharply.
+  IncidentLight bounceFill;
+  bounceFill.direction = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+  bounceFill.color = vec3(0.44, 0.50, 0.58) * 0.24;
+  bounceFill.visible = true;
+  RE_Direct(bounceFill, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+
+  float echoDist = distance(vIndustrialPosition.xz, uEchoOrigin.xz);
+  float scanned = echoBrightness(echoDist);
+  // Crisp sonar highlight along the active echo wavefront while retaining natural concrete color.
+  vec3 echoTint = mix(vec3(0.88, 0.93, 1.0), vec3(1.0, 0.96, 0.86), smoothstep(0.15, 0.85, scanned));
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * (0.08 + scanned * 0.60 * echoTint);
+
   if (uIndustrialRole > 0.5 && uIndustrialRole < 2.5) {
     vec2 contactUv = vIndustrialPosition.xz / uWorldSize + 0.5;
     float contact = texture2D(uContactMap, contactUv).r;
@@ -71,32 +109,55 @@ const LIGHTING_PATCH = `
   }
 `;
 
-
-export function createIndustrialMaterial(role: SurfaceRole, textures: IndustrialTextures,
-  contactMap: THREE.DataTexture, worldSize: THREE.Vector2): RevealedMaterial {
-  const material = new THREE.MeshStandardMaterial({ color: '#ffffff', map: textures.color,
-    normalMap: textures.normal, roughnessMap: textures.roughness, roughness: 1,
-    metalness: role === 'steel' ? 0.38 : 0, normalScale: new THREE.Vector2(role === 'steel' ? 0.3 : 0.64, 0.64) }) as RevealedMaterial;
+export function createIndustrialMaterial(
+  role: SurfaceRole,
+  textures: IndustrialTextures,
+  contactMap: THREE.DataTexture,
+  worldSize: THREE.Vector2,
+): RevealedMaterial {
+  const normalStrength = role === 'steel' ? 0.65 : role === 'ceiling' ? 0.90 : 1.05;
+  const material = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    map: textures.color,
+    normalMap: textures.normal,
+    roughnessMap: textures.roughness,
+    roughness: 1,
+    metalness: role === 'steel' ? 0.72 : 0.05,
+    normalScale: new THREE.Vector2(normalStrength, normalStrength),
+    // Subtle IBL specular micro-sheen on concrete & crisp reflection on revealed steel;
+    // visibilityAt() zeroes all unrevealed fragments to exact #000000 black afterward.
+    envMapIntensity: role === 'steel' ? 0.92 : 0.08,
+  }) as RevealedMaterial;
   material.name = `revealed-industrial-${role}`;
   const index = SURFACE_ROLES.indexOf(role);
   material.uniforms = {
     uTileOffset: { value: new THREE.Vector2((index % 2) * 0.5, Math.floor(index / 2) * 0.5) },
-    uIndustrialRole: { value: index }, uContactMap: { value: contactMap }, uWorldSize: { value: worldSize },
-    uPlayerPos: { value: new THREE.Vector3() }, uEchoOrigin: { value: new THREE.Vector3() },
-    uEchoElapsed: { value: -1 }, uEchoRange: { value: 0 }, uEchoActive: { value: 0 },
+    uIndustrialRole: { value: index },
+    uContactMap: { value: contactMap },
+    uWorldSize: { value: worldSize },
+    uPlayerPos: { value: new THREE.Vector3() },
+    uEchoOrigin: { value: new THREE.Vector3() },
+    uEchoElapsed: { value: -1 },
+    uEchoRange: { value: 0 },
+    uEchoActive: { value: 0 },
     uEchoMemory: { value: ECHO_MEMORY_SECONDS },
   };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, material.uniforms);
-    shader.vertexShader = 'uniform float uIndustrialRole; varying vec3 vIndustrialPosition; varying vec2 vIndustrialUv;\n' +
+    shader.vertexShader =
+      'uniform float uIndustrialRole; varying vec3 vIndustrialPosition; varying vec2 vIndustrialUv;\n' +
       shader.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + VERTEX_PATCH);
     shader.fragmentShader = DECLARATIONS + shader.fragmentShader;
-    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', SURFACE_PATCH)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * texture2D(roughnessMap, industrialAtlasUv()).g;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <map_fragment>', SURFACE_PATCH)
+      .replace('#include <roughnessmap_fragment>', ROUGHNESS_PATCH)
       .replace('#include <normal_fragment_maps>', NORMAL_PATCH)
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + LIGHTING_PATCH)
-      .replace('#include <opaque_fragment>', 'outgoingLight *= visibilityAt(vIndustrialPosition.xz);\n#include <opaque_fragment>');
+      .replace(
+        '#include <opaque_fragment>',
+        'outgoingLight *= visibilityAt(vIndustrialPosition.xz);\n#include <opaque_fragment>',
+      );
   };
-  material.customProgramCacheKey = () => 'echo-industrial-atlas-v1';
+  material.customProgramCacheKey = () => 'echo-industrial-atlas-v3';
   return material;
 }

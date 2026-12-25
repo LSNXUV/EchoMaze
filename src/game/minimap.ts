@@ -143,14 +143,14 @@ export class Minimap {
     const ez = (level.exit.row - (level.rows - 1) / 2) * CELL;
     const exit = record('exit', ex, ez), x = exit.screenX, y = exit.screenY;
     // No filled/stroked backing rectangle: grid fragments remain unobstructed.
-    ctx.strokeStyle = '#F4F4F5'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#F1F5F9'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(x - 4, y + 6); ctx.lineTo(x - 4, y - 6); ctx.stroke();
-    ctx.fillStyle = '#FF6A2B';
+    ctx.fillStyle = '#F6B756';
     ctx.beginPath(); ctx.moveTo(x - 3, y - 6); ctx.lineTo(x + 6, y - 6);
     ctx.lineTo(x + 3, y - 2); ctx.lineTo(x + 6, y + 1); ctx.lineTo(x - 3, y + 1); ctx.closePath(); ctx.fill();
     ctx.lineWidth = 0.6; ctx.stroke();
     record('player', px, pz);
-    ctx.fillStyle = '#FF6A2B'; ctx.strokeStyle = '#000000'; ctx.lineWidth = 1.6;
+    ctx.fillStyle = '#38E8D6'; ctx.strokeStyle = '#05070C'; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(cx, cy - 7); ctx.lineTo(cx + 5, cy + 5);
     ctx.lineTo(cx, cy + 2); ctx.lineTo(cx - 5, cy + 5); ctx.closePath(); ctx.fill(); ctx.stroke();
     this.lastDraw = { visibleFragments, totalFragments, hunters: entities.hunters.length, items: entities.items.length, markers };

@@ -1,0 +1,40 @@
+# Echo Maze — Freeze Pickup (Cryo Stasis Core)
+# Z-up, meters, centered around (0,0,0), total height ~0.88m.
+# Named parts allow independent sub-part rotation in Three.js.
+
+smooth(35)
+
+# 1. Precision-machined dark titanium cryo containment cage (top & bottom caps + cooling fins + 3 struts)
+_cap_bot = cyl(0.24, 0.085, segs=6) | bevel(top_rim, 0.018, segs=2) | bevel(bottom_rim, 0.018, segs=2) | move(0, 0, -0.34)
+_cap_top = cyl(0.24, 0.085, segs=6) | bevel(top_rim, 0.018, segs=2) | bevel(bottom_rim, 0.018, segs=2) | move(0, 0, 0.34)
+_collar_bot = cyl(0.17, 0.055, segs=12) | move(0, 0, -0.28)
+_collar_top = cyl(0.17, 0.055, segs=12) | move(0, 0, 0.28)
+_fin_b = box(0.13, 0.024, 0.07) | move(0.22, 0, -0.34) | radial(6)
+_fin_t = box(0.13, 0.024, 0.07) | move(0.22, 0, 0.34) | radial(6)
+_spire_t = cone(0.085, 0.018, 0.10, segs=6) | move(0, 0, 0.425)
+_spire_b = cone(0.018, 0.085, 0.10, segs=6) | move(0, 0, -0.425)
+
+# 3 sculpted vertical protective containment ribs bowed slightly outward
+_strut_path = bezier([(0.20, 0, -0.32), (0.285, 0, -0.14), (0.285, 0, 0.14), (0.20, 0, 0.32)], segs=14)
+_strut = sweep(rect2d(0.032, 0.044) | fillet2d(0.006, segs=2), _strut_path) | radial(3)
+
+frame_cage = union([_cap_bot, _cap_top, _collar_bot, _collar_top, _fin_b, _fin_t, _spire_t, _spire_b, _strut]) | mat("cryo_titanium", color=(0.24, 0.30, 0.38), metallic=0.86, roughness=0.28)
+
+# 2. Faceted ice-blue cryo crystal cluster core (rotates independently)
+_main_top = cone(0.165, 0.012, 0.30, segs=6) | move(0, 0, 0.145)
+_main_bot = cone(0.012, 0.165, 0.30, segs=6) | move(0, 0, -0.145)
+_shard = cone(0.068, 0.008, 0.22, segs=6) | rot(26, 0, 0) | move(0, 0.125, 0.06) | radial(6)
+_shard_b = cone(0.008, 0.068, 0.18, segs=6) | rot(-26, 0, 0) | move(0, 0.115, -0.05) | radial(6)
+
+crystal_core = union([_main_top, _main_bot, _shard, _shard_b]) | flat() | mat("cryo_crystal", color=(0.26, 0.80, 1.0), emissive=(0.14, 0.52, 0.78), metallic=0.12, roughness=0.12)
+
+# 3. Orbiting frost-emitter ring (counter-rotates in Three.js)
+_ring_body = torus(0.35, 0.022, segs=36, rings=12)
+_node = box(0.052, 0.052, 0.052) | bevel(all, 0.008, segs=2) | move(0.35, 0, 0) | radial(6)
+orbit_ring = union([_ring_body, _node]) | mat("cryo_ring_metal", color=(0.58, 0.72, 0.86), metallic=0.82, roughness=0.22)
+
+# 4. Luminous pale-ice energy emitters on the orbiting ring & caps
+_emit_dot = sphere(0.026, segs=12, rings=8) | move(0.35, 0, 0) | radial(6) | rot(0, 0, 30)
+_cap_ring_t = torus(0.16, 0.014, segs=24, rings=8) | move(0, 0, 0.26)
+_cap_ring_b = torus(0.16, 0.014, segs=24, rings=8) | move(0, 0, -0.26)
+energy_accents = union([_emit_dot, _cap_ring_t, _cap_ring_b]) | mat("cryo_glow", color=(0.78, 0.96, 1.0), emissive=(0.55, 0.88, 1.0), metallic=0.0, roughness=0.15)

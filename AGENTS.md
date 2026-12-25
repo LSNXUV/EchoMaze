@@ -2,14 +2,13 @@
 
 ## 当前版本
 
-v0.6.0。六个 HTML 入口：
+v0.6.0。单页应用入口 `index.html`，无扩展名路由：
 
-- 游戏 `index.html`
-- 竞技榜 `leaderboard.html`
-- 管理后台 `admin.html`
-- 游戏简介 `intro.html`
-- 隐私政策 `privacy.html`
-- 服务条款 `terms.html`
+- 游戏 `/`
+- 竞技榜 `/leaderboard`
+- 管理后台 `/admin`
+- 隐私政策 `/privacy`
+- 服务条款 `/terms`
 
 原站与部署域名由实际托管环境决定，不在代码中硬编码。
 

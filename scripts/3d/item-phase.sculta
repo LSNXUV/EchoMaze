@@ -1,0 +1,26 @@
+# Echo Maze — Phase Pickup (Quantum Phase Shifter / Armillary Gyroscope)
+# Z-up, meters, centered around (0,0,0), diameter ~0.88m.
+# Named parts allow nested multi-axis gyroscopic rotation in Three.js!
+
+smooth(40)
+
+# 1. Outer precision-machined obsidian-titanium gyroscope gimbal ring + 4 cardinal pods
+_outer_ring = pipe(0.41, 0.355, 0.052, segs=40) | bevel(top_rim, 0.008, segs=2) | bevel(bottom_rim, 0.008, segs=2)
+_pod = box(0.095, 0.072, 0.088) | bevel(all, 0.012, segs=2) | move(0.39, 0, 0) | radial(4)
+outer_gimbal = union([_outer_ring, _pod]) | rot(72, 18, 0) | mat("phase_obsidian", color=(0.18, 0.16, 0.25), metallic=0.88, roughness=0.24)
+
+# 2. Inner brushed-silver gimbal ring (tilted orthogonal to outer gimbal)
+_inner_ring = pipe(0.315, 0.272, 0.042, segs=36) | bevel(top_rim, 0.006, segs=2) | bevel(bottom_rim, 0.006, segs=2)
+_inner_pin = cyl(0.022, 0.10, segs=12, axis=x) | move(0.32, 0, 0) | radial(2)
+inner_gimbal = union([_inner_ring, _inner_pin]) | rot(26, -58, 0) | mat("phase_chrome", color=(0.72, 0.74, 0.84), metallic=0.92, roughness=0.18)
+
+# 3. Sculpted glowing amethyst quantum phase prism core (twisted dual-prism diamond)
+_prism_a = cone(0.17, 0.014, 0.26, segs=4) | move(0, 0, 0.125)
+_prism_b = cone(0.014, 0.17, 0.26, segs=4) | move(0, 0, -0.125)
+_prism_c = box(0.21, 0.21, 0.21) | rot(45, 35, 20)
+phase_core = union([_prism_a, _prism_b, _prism_c]) | flat() | mat("phase_amethyst", color=(0.68, 0.48, 1.0), emissive=(0.48, 0.24, 0.88), metallic=0.15, roughness=0.12)
+
+# 4. Luminous violet emitter nodes + delicate phase energy halo
+_node_l = sphere(0.028, segs=14, rings=10) | move(0.39, 0, 0) | radial(4) | rot(72, 18, 0)
+_halo = torus(0.22, 0.012, segs=32, rings=8) | rot(-45, 30, 0)
+energy_accents = union([_node_l, _halo]) | mat("phase_glow", color=(0.86, 0.72, 1.0), emissive=(0.72, 0.44, 1.0), metallic=0.0, roughness=0.12)

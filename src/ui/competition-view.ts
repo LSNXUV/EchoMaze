@@ -8,47 +8,126 @@ export function formatTimeMs(value: number | null | undefined): string {
   const ms = Math.round(value);
   return `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
 }
+
 export function formatNumber(value: number | null | undefined): string {
   return value == null ? '未上榜' : value.toLocaleString('zh-CN');
 }
+
 function rankText(value: number | null | undefined): string {
-  return value == null ? '未上榜' : `第 ${value} 名`;
+  return value == null ? '' : `#${value}`;
 }
-function node<K extends keyof HTMLElementTagNameMap>(tag: K, text: string, className = ''): HTMLElementTagNameMap[K] {
+
+function node<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text: string,
+  className = '',
+): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
   el.textContent = text;
-  el.className = className;
+  if (className) el.className = className;
   return el;
 }
-function pair(label: string, value: string): HTMLElement {
-  const row = node('div', '', 'personal-pair');
+
+function pair(label: string, value: string, tone = ''): HTMLElement {
+  const row = node('div', '', `personal-pair${tone ? ` ${tone}` : ''}`);
   row.append(node('span', label), node('strong', value, 'mono'));
   return row;
 }
 
-/** Only the authenticated player's own metrics belong in game overlays. */
+/** Compact single-row telemetry strip for the simplified homepage dock. */
 export function renderPersonalSummary(
-  container: HTMLElement | null, snapshot: CompetitionSnapshot | null,
-  selected: DifficultyId, offlineRecord?: MedalRecord, options: { showTime?: boolean } = {},
+  container: HTMLElement | null,
+  snapshot: CompetitionSnapshot | null,
+  selected: DifficultyId,
+  offlineRecord?: MedalRecord,
+  options: { showTime?: boolean } = {},
 ): void {
   if (!container) return;
   container.replaceChildren();
+
   const level = snapshot?.personal.levels[selected];
-  const section = node('section', '', 'personal-level personal-compact');
-  section.append(node('h3', `${DIFFICULTIES[selected].label} · 最好成绩`, 'personal-level-title'));
+  const strip = node('div', '', 'telemetry-strip');
+
   const bestScore = level?.bestScore;
-  section.append(pair('最好分数', bestScore === null || bestScore === undefined ? '未通关'
-    : `${formatNumber(bestScore)}${level?.scoreRank ? ` · ${rankText(level.scoreRank)}` : ''}`));
+  const scoreStat = node('div', '', 'telemetry-item');
+  scoreStat.append(node('span', `${DIFFICULTIES[selected].label}最高`, 'telemetry-label'));
+  const scoreVal = node('strong', bestScore == null ? '未通关' : formatNumber(bestScore), 'telemetry-val mono');
+  if (level?.scoreRank) scoreVal.append(node('em', rankText(level.scoreRank), 'rank-chip mono'));
+  scoreStat.append(scoreVal);
+  strip.append(scoreStat);
+
   if (options.showTime !== false) {
     const cachedTime = offlineRecord?.best[selected];
     const time = level?.bestTimeMs ?? (cachedTime === undefined ? null : cachedTime * 1000);
-    section.append(pair(snapshot ? '最快用时' : '本机最快', time === null ? '未通关'
-      : `${formatTimeMs(time)}${level?.timeRank ? ` · ${rankText(level.timeRank)}` : ''}`));
+    const timeStat = node('div', '', 'telemetry-item');
+    timeStat.append(node('span', snapshot ? '最快用时' : '本机最快', 'telemetry-label'));
+    const timeVal = node('strong', time === null ? '—' : formatTimeMs(time), 'telemetry-val mono');
+    if (level?.timeRank) timeVal.append(node('em', rankText(level.timeRank), 'rank-chip mono'));
+    timeStat.append(timeVal);
+    strip.append(timeStat);
   }
-  section.append(pair('总分', snapshot ? `${formatNumber(snapshot.personal.totalScore)}${snapshot.personal.totalScoreRank
-    ? ` · ${rankText(snapshot.personal.totalScoreRank)}` : ''}` : '待同步'));
-  container.append(section);
-  if (!snapshot) container.append(node('p', '离线记录仅保存在本机；登录后查看总分与名次。', 'personal-note'));
+
+  const totalStat = node('div', '', 'telemetry-item');
+  totalStat.append(node('span', '总分', 'telemetry-label'));
+  const totalVal = node(
+    'strong',
+    snapshot ? formatNumber(snapshot.personal.totalScore) : '离线',
+    'telemetry-val mono',
+  );
+  if (snapshot?.personal.totalScoreRank) {
+    totalVal.append(node('em', rankText(snapshot.personal.totalScoreRank), 'rank-chip mono'));
+  }
+  totalStat.append(totalVal);
+  strip.append(totalStat);
+
+  container.append(strip);
+}
+
+/** Rich 4-metric personal profile bar for the dedicated Leaderboard view. */
+export function renderLeaderboardPersonalCard(
+  container: HTMLElement | null,
+  snapshot: CompetitionSnapshot | null,
+  selected: DifficultyId,
+): void {
+  if (!container) return;
+  container.replaceChildren();
+
+  if (!snapshot) {
+    container.append(
+      node('p', '离线记录保存在本机；登录 Google 后同步全难度最高分、用时与全球排名。', 'personal-note'),
+    );
+    return;
+  }
+
+  const level = snapshot.personal.levels[selected];
+  const grid = node('div', '', 'arena-personal-grid');
+
+  const card = (label: string, value: string, rank?: number | null) => {
+    const item = node('div', '', 'arena-stat');
+    item.append(node('span', label, 'arena-stat-label'));
+    const valueRow = node('div', '', 'arena-stat-value mono');
+    valueRow.append(node('strong', value));
+    if (rank != null) valueRow.append(node('em', `第 ${rank} 名`, 'rank-chip mono'));
+    item.append(valueRow);
+    return item;
+  };
+
+  grid.append(
+    card('勋章权重', `${snapshot.personal.weight} 分`, snapshot.personal.medalRank),
+    card('综合总分', formatNumber(snapshot.personal.totalScore), snapshot.personal.totalScoreRank),
+    card(
+      `${DIFFICULTIES[selected].label} · 最高分`,
+      level.bestScore == null ? '未通关' : formatNumber(level.bestScore),
+      level.scoreRank,
+    ),
+    card(
+      `${DIFFICULTIES[selected].label} · 最快用时`,
+      level.bestTimeMs == null ? '未通关' : formatTimeMs(level.bestTimeMs),
+      level.timeRank,
+    ),
+  );
+
+  container.append(grid);
 }
 
 /** Present the score engine's bill, never recompute it in UI code. */
@@ -57,6 +136,12 @@ export function renderSettlement(container: HTMLElement | null, result: RunResul
   container.replaceChildren();
   const bill = node('div', '', 'settlement-bill');
   const breakdown = result.breakdown;
-  bill.append(pair('基础分', formatNumber(breakdown.base)), pair('时间奖励', `+${formatNumber(breakdown.timeBonus)}`), pair('拾取奖励', `+${formatNumber(breakdown.pickupBonus)}`), pair('回声扣分', `−${formatNumber(breakdown.echoPenalty)}`), pair('最终分数（最低 0）', formatNumber(result.score)));
+  bill.append(
+    pair('基础分', formatNumber(breakdown.base)),
+    pair('时间奖励', `+${formatNumber(breakdown.timeBonus)}`, 'is-bonus'),
+    pair('拾取奖励', `+${formatNumber(breakdown.pickupBonus)}`, 'is-bonus'),
+    pair('回声扣分', `−${formatNumber(breakdown.echoPenalty)}`, 'is-penalty'),
+    pair('最终结算（最低 0）', formatNumber(result.score), 'is-total'),
+  );
   container.append(bill, node('p', '仅成功发出的回声扣分；仅玩家首次拾取计奖励。', 'personal-note'));
 }

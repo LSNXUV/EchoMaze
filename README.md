@@ -2,7 +2,7 @@
 
 第一人称网页追逐游戏：在黑暗中记路，回声扫描短时揭示路线，同时暴露位置并引来怪物。
 
-项目支持完全离线游玩；部署到 **Cloudflare Pages** 并绑定 **Cloudflare D1** 与 Google OAuth 后，启用 Google 登录、云端配置和竞技榜（永久免费，无 7 天无活动自动暂停）。六个入口：游戏、竞技榜、管理后台、游戏简介、隐私政策、服务条款。
+项目支持完全离线游玩；部署到 **Cloudflare Pages** 并绑定 **Cloudflare D1** 与 Google OAuth 后，启用 Google 登录、云端配置和竞技榜（永久免费，无 7 天无活动自动暂停）。单页应用，包含五个路由：游戏（`/`）、竞技榜（`/leaderboard`）、管理后台（`/admin`）、隐私政策（`/privacy`）、服务条款（`/terms`）。
 
 ## 操作与玩法
 
@@ -43,7 +43,7 @@
 
 设计参考工业仪表／技术终端与瑞士国际主义网格：黑灰底、单橙强调、小圆角、五档字体 12／14／18／28／40。
 
-- TypeScript + Three.js + DOM UI，Vite 六个 HTML 入口：`index.html`、`leaderboard.html`、`admin.html`、`intro.html`、`privacy.html`、`terms.html`。
+- TypeScript + Three.js + DOM UI，Vite 单页入口 `index.html`，通过客户端路由提供 `/`、`/leaderboard`、`/admin`、`/privacy`、`/terms`。
 - `functions/api/**` 与 `server/**`：Cloudflare Pages Functions 后端接口（Google OAuth PKCE 登录、SHA-256 哈希会话 Cookie、D1 配置乐观锁、服务端计分校验、幂等成绩提交与管理员接口）。
 - `migrations/0001_init.sql`：Cloudflare D1 SQLite 表结构与索引定义。
 - `src/game/EchoMazeGame.ts`：状态、输入、对局快照、计数、结算、提交和配置同步。

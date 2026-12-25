@@ -1,0 +1,38 @@
+# Echo Maze — Speed Pickup (Kinetic Turbo Thruster Core) v2
+# Z-up, meters, centered around (0,0,0), sleek luminous golden kinetic core + swept vanes.
+
+smooth(35)
+
+# 1. Sleek brushed-gunmetal turbine spindle + 3 swept aerodynamic fins cleanly outside energy halos
+_cap_t = cone(0.11, 0.045, 0.13, segs=16) | move(0, 0, 0.30)
+_cap_b = cone(0.045, 0.11, 0.13, segs=16) | move(0, 0, -0.30)
+_collar_t = cyl(0.125, 0.045, segs=12) | bevel(top_rim, 0.008, segs=2) | move(0, 0, 0.22)
+_collar_b = cyl(0.125, 0.045, segs=12) | bevel(bottom_rim, 0.008, segs=2) | move(0, 0, -0.22)
+
+# 3 swept wing-like thruster vanes arching cleanly between upper & lower collars
+_vane_prof = [(0.19, -0.18), (0.37, -0.05), (0.41, 0.03), (0.28, 0.21), (0.19, 0.16)]
+_vane = extrude2d(_vane_prof, -0.018, 0.018) | rot(90, 0, 0) | rot(18, 0, 0) | radial(3)
+_strut = box(0.11, 0.024, 0.028) | move(0.15, 0, 0.21) | radial(3)
+_strut_b = box(0.11, 0.024, 0.028) | move(0.15, 0, -0.21) | radial(3)
+
+turbine_housing = union([_cap_t, _cap_b, _collar_t, _collar_b, _vane, _strut, _strut_b]) | mat("speed_gunmetal", color=(0.24, 0.25, 0.30), metallic=0.88, roughness=0.25)
+
+# 2. Prominent glowing golden-amber kinetic plasma diamond + triple speed chevrons
+_core_top = cone(0.16, 0.02, 0.23, segs=6) | move(0, 0, 0.11)
+_core_bot = cone(0.02, 0.16, 0.23, segs=6) | move(0, 0, -0.11)
+_chev_prof = [(-0.075, -0.04), (0.0, 0.09), (0.075, -0.04), (0.038, -0.04), (0.0, 0.028), (-0.038, -0.04)]
+_chev1 = extrude2d(_chev_prof, -0.020, 0.020) | rot(90, 0, 0) | move(0, -0.165, 0.055) | radial(3)
+_chev2 = extrude2d(_chev_prof, -0.018, 0.018) | rot(90, 0, 0) | move(0, -0.165, -0.065) | radial(3)
+
+energy_core = union([_core_top, _core_bot, _chev1, _chev2]) | flat() | mat("speed_plasma", color=(1.0, 0.78, 0.16), emissive=(0.95, 0.62, 0.08), metallic=0.1, roughness=0.12)
+
+# 3. Tilted kinetic accelerator ring with 4 brushed-gold induction coils
+_ring_outer = torus(0.39, 0.022, segs=36, rings=12)
+_coil = cyl(0.038, 0.085, segs=12, axis=y) | move(0.39, 0, 0) | radial(4)
+orbit_ring = union([_ring_outer, _coil]) | rot(26, 16, 0) | mat("speed_brass", color=(0.86, 0.66, 0.22), metallic=0.86, roughness=0.22)
+
+# 4. Luminous amber energy turbine rings (cleanly inside vane sweep)
+_halo1 = torus(0.175, 0.014, segs=28, rings=8) | move(0, 0, 0.16)
+_halo2 = torus(0.175, 0.014, segs=28, rings=8) | move(0, 0, -0.16)
+_tip_orb = sphere(0.024, segs=12, rings=8) | move(0.39, 0, 0) | radial(4) | rot(0, 0, 45) | rot(26, 16, 0)
+energy_accents = union([_halo1, _halo2, _tip_orb]) | mat("speed_glow", color=(1.0, 0.92, 0.50), emissive=(1.0, 0.78, 0.18), metallic=0.0, roughness=0.10)

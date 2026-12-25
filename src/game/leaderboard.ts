@@ -30,6 +30,11 @@ export class Leaderboard {
     return this.identity?.name ?? '访客';
   }
 
+  resetIdentity(): void {
+    this.identity = null;
+    this.initPromise = null;
+  }
+
   async init(): Promise<boolean> {
     if (!this.enabled || !cloudConfigured()) return false;
     if (this.initPromise) return this.initPromise;

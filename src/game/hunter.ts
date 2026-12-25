@@ -43,13 +43,12 @@ export class Hunter {
   private pathIndex = 0;
   private patrolTarget: GridPoint | null = null;
   private repathTimer = 0;
-  private phase = 0;
   private rng: () => number = createSeededRandom(7);
   private model!: MilkDragonModel;
   private time = 0;
   private frozen = 0;
   private lastPos = new THREE.Vector3();
-  private walkAmount = 0;
+  private currentSpeedMps = 0;
 
   constructor(index: number) {
     this.model = new MilkDragonModel();
@@ -69,7 +68,6 @@ export class Hunter {
     this.memorySeconds = config.memory;
     this.pulseBoost = config.pulseBoost ?? 1.4;
     this.pulseBoostDuration = config.pulseBoostDuration ?? 3;
-    this.phase = phase;
     this.rng = rng;
 
     this.mode = 'hunt';
@@ -84,11 +82,15 @@ export class Hunter {
     this.pulseBoostRemaining = 0;
     this.itemSpeedRemaining = 0;
     this.itemPhaseRemaining = 0;
+    this.currentSpeedMps = 0;
     this.time = phase;
+    this.model.endJumpscare();
   }
 
   get modelLoaded(): boolean { return this.model.modelRoot !== null; }
   get modelReady(): Promise<void> { return this.model.loaded; }
+  get currentSpeed(): number { return this.currentSpeedMps; }
+  get gaitState(): 'idle' | 'walk' | 'run' | 'jumpscare' { return this.model.gaitState; }
 
   /** True while the hunter is surging because it heard an echo. */
   get isSurging(): boolean {
@@ -100,6 +102,7 @@ export class Hunter {
     this.position.set(centre.x, 0, centre.z);
     this.group.position.copy(this.position);
     this.lastPos.copy(this.position);
+    this.currentSpeedMps = 0;
     this.path = [];
     this.pathIndex = 0;
     this.patrolTarget = null;
@@ -116,6 +119,28 @@ export class Hunter {
   get isSpeedBoosted(): boolean { return this.itemSpeedRemaining > 0; }
   get isPhasing(): boolean { return this.itemPhaseRemaining > 0; }
 
+  /** Drive dynamic skeletal pose during the 1.25s camera-space jumpscare. */
+  animateJumpscare(elapsed: number): void {
+    this.model.animateJumpscare(elapsed);
+  }
+
+  /** Restore normal locomotion pose after a jumpscare completes or resets. */
+  endJumpscare(): void {
+    this.model.endJumpscare();
+  }
+
+  /** Pose the hunter explicitly for deterministic verification / QA states. */
+  previewLocomotion(speedMps: number, elapsedSeconds: number, surging = false): void {
+    this.currentSpeedMps = speedMps;
+    this.model.endJumpscare();
+    const step = 1 / 60;
+    const steps = Math.max(1, Math.round(elapsedSeconds / step));
+    for (let i = 0; i < steps; i += 1) {
+      this.time += step;
+      this.model.animate(step, this.time, speedMps, surging ? 1 : 0.55, false, surging);
+    }
+  }
+
   /** A hunter can claim the same shared pickup pool as the player. */
   claimItem(kind: ItemKind): void {
     if (kind === 'speed') this.itemSpeedRemaining = ITEMS.speed.duration;
@@ -125,7 +150,6 @@ export class Hunter {
   /** The player just pulsed: every hunter hears it and surges toward them. */
   hearPulse(playerCell: GridPoint, playerPos: THREE.Vector3, range: number): void {
     const d = Math.hypot(playerPos.x - this.position.x, playerPos.z - this.position.z);
-    // Out of earshot still gets a shorter, weaker surge — the pulse is loud.
     const heard = d <= range;
     this.lastKnown = { col: playerCell.col, row: playerCell.row };
     this.memoryRemaining = this.memorySeconds;
@@ -156,7 +180,6 @@ export class Hunter {
     const wasPhasing = this.isPhasing;
     this.itemPhaseRemaining = Math.max(0, this.itemPhaseRemaining - delta);
     if (wasPhasing && !this.isPhasing) {
-      // If phase expires inside a wall, recover to its guaranteed-free cell.
       const c = worldToCell(this.position.x, this.position.z, this.level.cols, this.level.rows);
       this.placeAt(c.col, c.row);
     }
@@ -168,9 +191,6 @@ export class Hunter {
       return;
     }
 
-    // Hunters always know where the player is. The echo is not what reveals
-    // them — it is what makes the hunter *fast*. This keeps pressure constant
-    // instead of letting the player stand still indefinitely in the dark.
     this.lastKnown = { col: playerCell.col, row: playerCell.row };
     this.mode = 'hunt';
 
@@ -198,19 +218,19 @@ export class Hunter {
 
     const currentCell = worldToCell(this.position.x, this.position.z, this.level.cols, this.level.rows);
     if (this.isPhasing || (currentCell.col === playerCell.col && currentCell.row === playerCell.row)) {
-      // BFS ends at a cell centre, not at the player's feet. Finish the last
-      // few metres in continuous space or a hunter can park and never catch.
-      const dx = playerPos.x - this.position.x, dz = playerPos.z - this.position.z;
+      const dx = playerPos.x - this.position.x;
+      const dz = playerPos.z - this.position.z;
       const distance = Math.hypot(dx, dz);
       const boost = (this.isSurging ? this.pulseBoost : 1) * (this.isSpeedBoosted ? 1.7 : 1);
       const step = Math.min(distance, this.speed * boost * delta);
       if (distance > 0.0001) {
-        const x = this.position.x + dx / distance * step;
-        const z = this.position.z + dz / distance * step;
+        const x = this.position.x + (dx / distance) * step;
+        const z = this.position.z + (dz / distance) * step;
         if (this.isPhasing || !circleHitsWall(x, z, 0.38, this.level.wallSegments)) {
-          this.position.x = x; this.position.z = z;
+          this.position.x = x;
+          this.position.z = z;
           this.group.rotation.y = Math.atan2(dx, dz);
-          this.group.position.copy(this.position);
+          this.group.position.set(this.position.x, 0, this.position.z);
         }
       }
     } else {
@@ -225,12 +245,10 @@ export class Hunter {
     let target: GridPoint | null = null;
     if (this.mode === 'hunt' && this.lastKnown) {
       target = this.lastKnown;
-      // When already on the player's cell, chase the live position instead.
       if (currentCell.col === playerCell.col && currentCell.row === playerCell.row) {
         target = playerCell;
       }
     } else if (this.mode === 'search') {
-      // Search behaves like an expanding patrol around the last known point.
       if (!this.patrolTarget) this.patrolTarget = this.randomReachableCell(currentCell);
       target = this.patrolTarget;
     } else {
@@ -244,7 +262,6 @@ export class Hunter {
 
     const nextPath = shortestPath(this.maze, currentCell, target);
     if (nextPath.length > 1) {
-      // Keep the remaining path if we are already on it (avoids jitter at corners).
       const stillValid =
         this.path.length > 0 &&
         this.pathIndex < this.path.length &&
@@ -275,8 +292,7 @@ export class Hunter {
 
   private advance(delta: number): void {
     if (this.path.length === 0 || this.pathIndex >= this.path.length) {
-      // Idle drift keeps the silhouette alive when it has nothing to chase.
-      this.group.position.y = Math.sin(this.time * 1.4 + this.phase) * 0.05;
+      this.group.position.y = 0;
       return;
     }
 
@@ -286,8 +302,6 @@ export class Hunter {
     const dz = target.z - this.position.z;
     const dist = Math.hypot(dx, dz);
 
-    // Surge after an echo; otherwise steady pursuit. Hunters are faster when
-    // they have just heard the player, which is the whole cost of pulsing.
     const stepSpeed = this.speed * (this.isSurging ? this.pulseBoost : 1) * (this.isSpeedBoosted ? 1.7 : 1);
     const step = stepSpeed * delta;
 
@@ -304,23 +318,22 @@ export class Hunter {
       this.position.z += (dz / dist) * step;
     }
 
-    this.group.position.x = this.position.x;
-    this.group.position.z = this.position.z;
-    this.group.position.y = Math.sin(this.time * 2.1 + this.phase) * 0.06;
+    // Keep feet grounded at y = 0; skeletal pelvis animation supplies natural stride bounce.
+    this.group.position.set(this.position.x, 0, this.position.z);
   }
 
   private animateVisuals(delta: number, aggression: number): void {
-    // Walk amount: derived from actual displacement so the legs match the
-    // ground speed instead of looping at a fixed rate.
+    // Derive real horizontal ground speed (m/s) from actual displacement so walk <-> run
+    // transitions and leg stride cadence faithfully reflect velocity.
     const moved = Math.hypot(
       this.position.x - this.lastPos.x,
       this.position.z - this.lastPos.z,
     );
     this.lastPos.copy(this.position);
-    const targetWalk = Math.min(1.6, moved / Math.max(1e-4, delta) / 3.2);
-    this.walkAmount = THREE.MathUtils.damp(this.walkAmount, targetWalk, 6, delta);
+    const instantSpeed = delta > 1e-4 ? moved / delta : 0;
+    this.currentSpeedMps = THREE.MathUtils.damp(this.currentSpeedMps, instantSpeed, 8, delta);
 
-    // Face the direction of travel.
+    // Face the direction of travel smoothly.
     const node = this.path[this.pathIndex];
     if (node) {
       const target = cellCentre(node.col, node.row, this.level.cols, this.level.rows);
@@ -331,17 +344,14 @@ export class Hunter {
         let diff = want - this.group.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.group.rotation.y += diff * Math.min(1, delta * 8);
+        this.group.rotation.y += diff * Math.min(1, delta * 9);
       }
     }
 
-    this.model.animate(this.time, this.walkAmount, aggression, this.frozen > 0);
+    const fastPursuit = this.isSurging || this.isSpeedBoosted;
+    this.model.animate(delta, this.time, this.currentSpeedMps, aggression, this.frozen > 0, fastPursuit);
   }
 
-  /**
-   * Proximity factor used by audio and post FX: 0 far, 1 touching.
-   * Squared falloff matches how distance reads in a dark space.
-   */
   proximityTo(point: THREE.Vector3): number {
     const d = Math.hypot(point.x - this.position.x, point.z - this.position.z);
     return Math.max(0, 1 - d / (CELL * 3.2)) ** 1.6;

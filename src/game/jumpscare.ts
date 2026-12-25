@@ -37,10 +37,17 @@ export class JumpscareSequence {
   constructor() {
     this.scene.background = new THREE.Color('#030303');
     this.scene.add(this.rig);
-    const fill = new THREE.HemisphereLight('#fff0c9', '#302313', 1.5);
-    const key = new THREE.DirectionalLight('#fff8e5', 2.4);
-    key.position.set(1.2, 2.5, 2);
-    this.scene.add(fill, key);
+    const fill = new THREE.HemisphereLight('#fff0cc', '#2a1f10', 0.72);
+    const key = new THREE.DirectionalLight('#fff6e0', 1.45);
+    key.position.set(1.2, 2.2, 2.1);
+    const rim = new THREE.DirectionalLight('#ffdb94', 0.85);
+    rim.position.set(-1.5, 2.0, -1.6);
+    this.scene.add(fill, key, rim);
+  }
+
+  setEnvironment(env: THREE.Texture | null): void {
+    this.scene.environment = env;
+    this.scene.environmentIntensity = 0.50;
   }
 
   get active(): boolean { return this.saved !== null; }

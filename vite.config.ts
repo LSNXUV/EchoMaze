@@ -1,20 +1,30 @@
 import { defineConfig, type Connect, type Plugin } from 'vite';
 import { fileURLToPath } from 'node:url';
 
-const cleanRoutes: Record<string, string> = {
-  '/privacy': '/privacy.html',
-  '/terms': '/terms.html',
-};
+const SPA_ROUTES = new Set([
+  '/',
+  '/leaderboard',
+  '/admin',
+  '/privacy',
+  '/terms',
+  '/leaderboard.html',
+  '/admin.html',
+  '/privacy.html',
+  '/terms.html',
+]);
 
-function cleanLegalUrls(): Plugin {
+function spaFallbackPlugin(): Plugin {
   const rewrite: Connect.NextHandleFunction = (request, _response, next) => {
-    const [path, query] = (request.url ?? '').split('?');
-    const target = cleanRoutes[path.replace(/\/$/, '') || '/'];
-    if (target) request.url = query ? `${target}?${query}` : target;
+    const rawUrl = request.url ?? '/';
+    const [path, query] = rawUrl.split('?');
+    const normalized = path.replace(/\/+$/, '') || '/';
+    if (SPA_ROUTES.has(normalized.toLowerCase())) {
+      request.url = query ? `/index.html?${query}` : '/index.html';
+    }
     next();
   };
   return {
-    name: 'clean-legal-urls',
+    name: 'echo-maze-spa-fallback',
     configureServer(server) {
       server.middlewares.use(rewrite);
     },
@@ -28,7 +38,8 @@ const cfApiOrigin = process.env.CF_API_ORIGIN?.trim();
 
 export default defineConfig({
   base: '/',
-  plugins: [cleanLegalUrls()],
+  appType: 'spa',
+  plugins: [spaFallbackPlugin()],
   server: cfApiOrigin
     ? {
         proxy: {
@@ -42,12 +53,7 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
-        game: fileURLToPath(new URL('./index.html', import.meta.url)),
-        leaderboard: fileURLToPath(new URL('./leaderboard.html', import.meta.url)),
-        admin: fileURLToPath(new URL('./admin.html', import.meta.url)),
-        intro: fileURLToPath(new URL('./intro.html', import.meta.url)),
-        privacy: fileURLToPath(new URL('./privacy.html', import.meta.url)),
-        terms: fileURLToPath(new URL('./terms.html', import.meta.url)),
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
       },
     },
   },

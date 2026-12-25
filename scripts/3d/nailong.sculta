@@ -1,0 +1,83 @@
+# Echo Maze — Authentic Naiwa (Milk Frog / 奶蛙) 3D Model v2
+# Coordinates: Z-up, meters, +X forward, +Y left, -Y right, grounded cleanly at Z = 0.
+# Proportions matched directly to standing meme silhouette + colored frog palette:
+# round dome head, wide-set bulging mint-green frog eyeballs with centered jet-black
+# pupils, subtle frog-lip curve & razor-thin horizontal slit mouth, seamless sloped neck
+# into huge rotund pear belly with large smooth cream tummy, detached slender arms with
+# 5-fingered olive-brown hands, and spindly frog calves with splayed 4-toed webbed feet.
+
+smooth(68)
+
+# --- 1. MAIN SMOOTH PEAR-SHAPED BUTTER-YELLOW BODY ---
+# Round dome head (not pointy!) + subtle forward frog lip ridge
+_head_dome = sphere(0.245, segs=44, rings=30) | scale(0.98, 1.05, 0.96) | move(0.005, 0, 1.62)
+_lip_ridge = sphere(0.118, segs=32, rings=22) | scale(1.26, 1.30, 0.50) | move(0.168, 0, 1.505)
+
+# Seamless smooth neck slope into rotund pear torso (lifted slightly for proper frog leg length)
+_neck_cone = cone(0.385, 0.235, 0.44, segs=42) | scale(0.95, 0.98, 1.0) | move(0.010, 0, 1.38)
+_upper_belly = sphere(0.415, segs=42, rings=30) | scale(0.94, 0.96, 0.96) | move(0.020, 0, 1.12)
+_lower_belly = sphere(0.465, segs=46, rings=34) | scale(0.98, 0.96, 1.02) | move(0.035, 0, 0.91)
+_pelvis_base = sphere(0.355, segs=36, rings=26) | scale(0.92, 0.94, 0.74) | move(0.005, 0, 0.65)
+
+# Slender arms arching clearly OUTWARD from pear shoulders (visible armpit gap for silhouette & clean BoneDry swing!)
+def arm_path(sy) = bezier([(0.00, sy * 0.34, 1.28), (0.00, sy * 0.51, 1.13), (0.01, sy * 0.58, 0.94), (0.03, sy * 0.59, 0.73)], segs=20)
+def make_arm(sy) = sweep(circle2d(0.088, segs=22), arm_path(sy), scales=[1.10, 0.88, 0.78, 0.68], cap="round")
+_arm_l = make_arm(1)
+_arm_r = make_arm(-1)
+
+# Spindly tapered frog legs (~0.52m hip-to-floor for expressive walk/run stride + authentic meme contrast!)
+def leg_path(sy) = bezier([(0.00, sy * 0.22, 0.62), (0.01, sy * 0.24, 0.43), (0.02, sy * 0.24, 0.25), (0.01, sy * 0.23, 0.08)], segs=20)
+def make_leg(sy) = sweep(circle2d(0.112, segs=22), leg_path(sy), scales=[1.24, 0.88, 0.58, 0.45], cap="round")
+_leg_l = make_leg(1)
+_leg_r = make_leg(-1)
+
+# Clean anatomical eye-socket recesses & crisp horizontal mouth groove
+_sock_l = sphere(0.088, segs=24, rings=16) | move(0.168, 0.164, 1.648)
+_sock_r = sphere(0.088, segs=24, rings=16) | move(0.168, -0.164, 1.648)
+_mouth_cut = sphere(0.098, segs=32, rings=18) | scale(0.45, 1.06, 0.118) | move(0.300, 0, 1.502)
+_belly_recess = sphere(0.440, segs=36, rings=26) | scale(0.74, 0.82, 0.86) | rot(0, -12, 0) | move(0.194, 0, 0.885)
+_floor_clip = box(4, 4, 1) | move(0, 0, -0.5)
+
+_torso_core = _lower_belly | smooth_add(_upper_belly, 0.075, voxel_size=0.018) | smooth_add(_pelvis_base, 0.065, voxel_size=0.018) | smooth_add(_neck_cone, 0.070, voxel_size=0.018)
+_head_core = _head_dome | smooth_add(_lip_ridge, 0.044, voxel_size=0.014)
+_body_limbs = _torso_core | smooth_add(_head_core, 0.070, voxel_size=0.016) | smooth_add(_arm_l, 0.036, voxel_size=0.016) | smooth_add(_arm_r, 0.036, voxel_size=0.016) | smooth_add(_leg_l, 0.046, voxel_size=0.016) | smooth_add(_leg_r, 0.046, voxel_size=0.016)
+
+body_yellow = _body_limbs | cut(_sock_l) | cut(_sock_r) | cut(_mouth_cut) | cut(_belly_recess) | cut(_floor_clip) | decimate(faces=22000) | smooth(68) | mat("naiwa_yellow", color=(0.96, 0.72, 0.14), metallic=0.0, roughness=0.56)
+
+# --- 2. HUGE SMOOTH PALE-CREAM CIRCULAR/OVAL BELLY PATCH ---
+# Flush concentric pear curve seated cleanly over _belly_recess below chest hinge for zero rim artifacts!
+belly_cream = sphere(0.452, segs=48, rings=34) | scale(0.74, 0.85, 0.88) | rot(0, -12, 0) | move(0.194, 0, 0.885) | smooth(68) | mat("naiwa_cream", color=(0.98, 0.91, 0.72), metallic=0.0, roughness=0.60)
+
+# --- 3. WIDE-SET BULGING GLOSSY MINT-GREEN FROG EYEBALLS ---
+_eye_g_l = sphere(0.090, segs=36, rings=24) | scale(0.96, 1.00, 1.02) | move(0.168, 0.164, 1.648)
+_eye_g_r = sphere(0.090, segs=36, rings=24) | scale(0.96, 1.00, 1.02) | move(0.168, -0.164, 1.648)
+eyes_green = union([_eye_g_l, _eye_g_r]) | smooth(68) | mat("naiwa_eye_green", color=(0.56, 0.84, 0.49), metallic=0.02, roughness=0.07)
+
+# --- 4. DEADPAN JET-BLACK CIRCULAR PUPILS (centered forward with vivid green iris ring all around!) ---
+_pup_l = sphere(0.052, segs=32, rings=22) | scale(0.62, 0.98, 1.02) | rot(0, -3, -12) | move(0.234, 0.174, 1.648)
+_pup_r = sphere(0.052, segs=32, rings=22) | scale(0.62, 0.98, 1.02) | rot(0, -3, 12) | move(0.234, -0.174, 1.648)
+eyes_pupil = union([_pup_l, _pup_r]) | smooth(68) | mat("naiwa_eye_pupil", color=(0.012, 0.012, 0.018), metallic=0.06, roughness=0.03)
+
+# --- 5. RAZOR-THIN FLAT HORIZONTAL SLIT MOUTH ---
+mouth_slit = sphere(0.094, segs=32, rings=16) | scale(0.32, 0.98, 0.10) | move(0.280, 0, 1.502) | smooth(60) | mat("naiwa_mouth", color=(0.09, 0.06, 0.03), metallic=0.0, roughness=0.42)
+
+# --- 6. OLIVE-BROWN 5-FINGERED FROG HANDS (distinct splayed rounded frog fingers) ---
+def finger(x, y, z, rx, ry, rz, r, h) = cyl(r, h, segs=14) | add(sphere(r, segs=14, rings=10) | move(0, 0, -h * 0.5)) | add(sphere(r, segs=14, rings=10) | move(0, 0, h * 0.5)) | rot(rx, ry, rz) | move(x, y, z)
+
+def make_hand(sy) = union([sphere(0.066, segs=22, rings=16) | scale(1.12, 0.82, 1.22) | move(0.032, sy * 0.592, 0.685), finger(0.104, sy * 0.562, 0.646, sy * -22, 38, 0, 0.018, 0.078), finger(0.086, sy * 0.588, 0.578, sy * -10, 22, 0, 0.018, 0.094), finger(0.048, sy * 0.600, 0.566, sy * -4, 6, 0, 0.019, 0.102), finger(0.008, sy * 0.600, 0.574, sy * -4, -10, 0, 0.018, 0.094), finger(-0.028, sy * 0.592, 0.590, sy * -10, -26, 0, 0.017, 0.080)])
+
+_hand_l = make_hand(1) | remesh(voxel_size=0.0072) | decimate(faces=2400)
+_hand_r = make_hand(-1) | remesh(voxel_size=0.0072) | decimate(faces=2400)
+hands_olive = union([_hand_l, _hand_r]) | smooth(60) | mat("naiwa_hands", color=(0.42, 0.33, 0.21), metallic=0.0, roughness=0.55)
+
+# --- 7. SPLAYED 4-TOED WEBBED OLIVE-TAN FROG FEET (natural outward splay, grounded at Z = 0) ---
+def make_foot(sy) = union([cyl(0.052, 0.078, segs=18) | move(0.01, 0, 0.072), sphere(0.082, segs=22, rings=16) | scale(1.48, 1.08, 0.48) | move(0.06, 0, 0.038), sphere(0.072, segs=20, rings=14) | scale(1.62, 1.56, 0.28) | move(0.14, sy * 0.01, 0.024), cyl(0.024, 0.175, segs=14) | rot(0, 86, sy * -22) | move(0.175, sy * -0.085, 0.024), cyl(0.025, 0.205, segs=14) | rot(0, 86, sy * -7) | move(0.195, sy * -0.024, 0.024), cyl(0.025, 0.205, segs=14) | rot(0, 86, sy * 9) | move(0.190, sy * 0.038, 0.024), cyl(0.023, 0.165, segs=14) | rot(0, 86, sy * 24) | move(0.165, sy * 0.092, 0.024)]) | rot(0, 0, sy * 10) | move(0, sy * 0.23, 0) | cut(_floor_clip)
+
+_foot_l = make_foot(1) | remesh(voxel_size=0.0085) | cut(_floor_clip) | decimate(faces=2400)
+_foot_r = make_foot(-1) | remesh(voxel_size=0.0085) | cut(_floor_clip) | decimate(faces=2400)
+feet_olive = union([_foot_l, _foot_r]) | smooth(60) | mat("naiwa_feet", color=(0.65, 0.50, 0.30), metallic=0.0, roughness=0.55)
+
+# --- 8. DARK OLIVE-BROWN FROG TOE CLAWS ---
+def make_claws(sy) = union([sphere(0.023, segs=14, rings=10) | scale(1.36, 0.85, 0.78) | rot(0, 12, sy * -22) | move(0.260, sy * -0.118, 0.019), sphere(0.024, segs=14, rings=10) | scale(1.38, 0.85, 0.78) | rot(0, 12, sy * -7) | move(0.295, sy * -0.035, 0.019), sphere(0.024, segs=14, rings=10) | scale(1.38, 0.85, 0.78) | rot(0, 12, sy * 9) | move(0.290, sy * 0.054, 0.019), sphere(0.022, segs=14, rings=10) | scale(1.32, 0.85, 0.78) | rot(0, 12, sy * 24) | move(0.242, sy * 0.124, 0.019)]) | rot(0, 0, sy * 10) | move(0, sy * 0.23, 0)
+
+claws_dark = union([make_claws(1), make_claws(-1)]) | cut(_floor_clip) | smooth(50) | mat("naiwa_claws", color=(0.24, 0.19, 0.13), metallic=0.0, roughness=0.38)

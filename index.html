@@ -1,146 +1,272 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="console-dark">
+<html lang="zh-CN" data-theme="abyssal-sonar">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=yes" />
-  <meta name="theme-color" content="#0A0A0B" />
-  <link rel="icon" href="/favicon.ico?v=10" sizes="16x16 32x32 48x48 64x64" />
-  <link rel="icon" type="image/png" href="/favicon.png?v=10" sizes="256x256" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=10" />
+  <meta name="theme-color" content="#05070C" />
+  <link rel="icon" href="/favicon.ico?v=11" sizes="16x16 32x32 48x48 64x64" />
+  <link rel="icon" type="image/png" href="/favicon.png?v=11" sizes="256x256" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=11" />
   <meta name="description" content="回声迷宫 Echo Maze：免费的第一人称网页迷宫追逐游戏。用回声短暂照亮路线，同时暴露位置并引来怪物。" />
   <meta name="application-name" content="Echo Maze" />
   <title>回声迷宫 · Echo Maze</title>
+  <style>
+    /* Critical dark shell paint to guarantee zero white flash before module hydration */
+    html, body { background: #05070C; color: #CBD5E1; margin: 0; }
+  </style>
 </head>
 <body>
-  <canvas id="game-canvas" tabindex="0" aria-label="回声迷宫游戏画面，使用键盘和鼠标操作"></canvas>
+  <!-- Atmospheric sonar canvas active on Menu & SPA views, paused during 3D gameplay -->
+  <canvas id="ambient-sonar" aria-hidden="true"></canvas>
 
-  <!-- Menu -->
-  <div id="menu-screen" class="screen">
-    <div class="screen-content">
-      <h1 class="title">回声迷宫</h1>
-      <p class="subtitle">ECHO MAZE · 黑暗中寻路，回声照亮迷宫，也会引来怪物。</p>
-      <div class="difficulty-grid" role="group" aria-label="选择游戏难度">
-        <button class="btn-secondary" data-difficulty="tutorial">新手</button>
-        <button class="btn-secondary" data-difficulty="easy">简单</button>
-        <button class="btn-secondary" data-difficulty="normal">普通</button>
-        <button class="btn-secondary" data-difficulty="hard">困难</button>
-      </div>
-      <p id="settings-status" class="personal-note" role="status" aria-live="polite">正在准备关卡…</p>
-      <button id="start-game" class="btn-primary" title="按所选难度随机生成新迷宫，每次开始都会更换地图">开始游戏</button>
-      <div class="controls-hint">
-        <span><span class="mono">WASD</span> 移动</span><span><span class="mono">SHIFT</span> 冲刺</span><span><span class="mono">E / SPACE / 鼠标点击</span> 回声</span><span><span class="mono">ESC</span> 暂停</span><span><span class="mono">M</span> 静音</span>
-      </div>
-      <p class="scare-hint"><span aria-hidden="true">⚠️</span> 惊吓提示：怪物会突脸，可按 <span class="mono">M</span> 静音。</p>
-      <div class="medal-rack" id="medal-rack" aria-label="各难度通关勋章"></div>
-      <div class="account-bar" aria-label="账号">
-        <span id="account-name" class="mono">未登录 · 离线游玩</span>
-        <button id="account-login" class="btn-secondary" type="button">使用 Google 登录</button>
-        <button id="account-logout" class="btn-secondary" type="button" hidden>退出登录</button>
-      </div>
-      <section class="personal-card" aria-label="我的竞技记录">
-        <div id="menu-board-status" class="board-status mono" role="status">正在读取个人记录</div>
-        <div id="personal-summary" aria-live="polite"></div>
-      </section>
-      <a id="menu-leaderboard-link" class="btn-secondary page-link" href="./leaderboard.html">查看完整竞技榜</a>
-      <nav class="legal-links" aria-label="隐私与条款"><a href="/privacy">隐私政策</a><span>·</span><a href="/terms">服务条款</a></nav>
+  <!-- Primary Game Layer (mounted lazily only when `/` is visited) -->
+  <div id="game-layer" class="app-layer" hidden>
+    <canvas id="game-canvas" tabindex="0" aria-label="回声迷宫游戏画面，使用键盘和鼠标操作"></canvas>
+
+    <!-- Simplified Single-Viewport Menu -->
+    <div id="menu-screen" class="screen menu-stage">
+      <header class="menu-topbar">
+        <div class="brand-lockup">
+          <svg class="brand-emblem" viewBox="0 0 40 40" aria-hidden="true">
+            <path d="M5 5h18v7H12v15h9V18h7v17H5z" />
+            <path class="emblem-wave" d="M28 5a15 15 0 0 1 7 24M29 12a8 8 0 0 1 0 13" />
+          </svg>
+          <span class="brand-wordmark mono">ECHO MAZE</span>
+          <span class="ready-pill" title="关卡配置同步状态">
+            <span class="status-dot" id="menu-ready-dot" aria-hidden="true"></span>
+            <span id="settings-status" role="status" aria-live="polite">正在准备关卡…</span>
+          </span>
+        </div>
+
+        <nav class="menu-nav" aria-label="主导航">
+          <a id="menu-leaderboard-link" class="btn-ghost nav-arena-link" href="/leaderboard">
+            <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M4 16V9h3v7H4Zm4.5 0V4h3v12h-3ZM13 16v-5h3v5h-3Z" />
+            </svg>
+            <span>竞技榜</span>
+          </a>
+          <button id="menu-audio-toggle" class="icon-btn" type="button" aria-label="静音切换（M）" aria-pressed="false" title="声音开关（M）">
+            <svg class="ui-icon icon-sound-on" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M3 8h3.5L11 4.5v11L6.5 12H3V8Zm10.5-.5a4 4 0 0 1 0 5M15.8 5.2a7 7 0 0 1 0 9.6" />
+            </svg>
+            <svg class="ui-icon icon-sound-off" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M3 8h3.5L11 4.5v11L6.5 12H3V8Zm10 1 4 4m0-4-4 4" />
+            </svg>
+          </button>
+          <div class="account-pill" aria-label="账号">
+            <span class="status-dot" id="menu-auth-dot" aria-hidden="true"></span>
+            <span id="account-name" class="mono">未登录</span>
+            <button id="account-login" class="btn-pill btn-pill-accent" type="button">Google 登录</button>
+            <button id="account-logout" class="btn-pill" type="button" hidden>退出</button>
+          </div>
+        </nav>
+      </header>
+
+      <main class="menu-center">
+        <div class="hero-header">
+          <div class="hero-halo" aria-hidden="true"></div>
+          <p class="hero-eyebrow mono">SONAR SURVIVAL · 第一人称声呐迷宫</p>
+          <h1 class="title hero-display">回声迷宫</h1>
+          <p class="hero-tagline">发出回声照亮黑暗，代价是惊动猎手。</p>
+        </div>
+
+        <section class="launch-dock glass-card" aria-label="难度选择与开始游戏">
+          <div class="difficulty-grid" role="group" aria-label="选择游戏难度">
+            <button class="diff-btn" type="button" data-difficulty="tutorial" data-sfx="select" data-sfx-step="0">
+              <span class="diff-dot tier-tutorial" aria-hidden="true"></span>
+              <span class="diff-name">新手</span>
+              <span class="diff-meta mono">7×7</span>
+            </button>
+            <button class="diff-btn" type="button" data-difficulty="easy" data-sfx="select" data-sfx-step="1">
+              <span class="diff-dot tier-easy" aria-hidden="true"></span>
+              <span class="diff-name">简单</span>
+              <span class="diff-meta mono">13×13</span>
+            </button>
+            <button class="diff-btn" type="button" data-difficulty="normal" data-sfx="select" data-sfx-step="2">
+              <span class="diff-dot tier-normal" aria-hidden="true"></span>
+              <span class="diff-name">普通</span>
+              <span class="diff-meta mono">19×19</span>
+            </button>
+            <button class="diff-btn" type="button" data-difficulty="hard" data-sfx="select" data-sfx-step="3">
+              <span class="diff-dot tier-hard" aria-hidden="true"></span>
+              <span class="diff-name">困难</span>
+              <span class="diff-meta mono">25×25</span>
+            </button>
+          </div>
+
+          <div class="launch-row">
+            <button id="start-game" class="btn-primary btn-launch" type="button" title="按所选难度随机生成新迷宫，每次开始都会更换地图">
+              <span class="btn-launch-glow" aria-hidden="true"></span>
+              <span>进入迷宫</span>
+              <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11m-4.5-4.5L15.5 10 11 14.5" /></svg>
+            </button>
+            <div class="personal-inline" aria-label="当前难度个人纪录">
+              <div id="personal-summary" aria-live="polite"></div>
+              <span id="menu-board-status" class="board-micro mono" role="status">同步中…</span>
+            </div>
+          </div>
+
+          <div class="medal-rack" id="medal-rack" aria-label="各难度通关勋章"></div>
+
+          <div class="controls-strip mono" aria-label="操作说明">
+            <span><kbd>WASD</kbd> 移动</span>
+            <span><kbd>SHIFT</kbd> 冲刺</span>
+            <span><kbd>E</kbd> / <kbd>SPACE</kbd> / <kbd>点击</kbd> 回声</span>
+            <span><kbd>ESC</kbd> 暂停</span>
+            <span><kbd>M</kbd> 静音</span>
+          </div>
+        </section>
+      </main>
+
+      <footer class="menu-footer">
+        <span class="scare-pill">
+          <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3 2.5 16.5h15L10 3Zm0 5v3.8m0 2.4h.01" /></svg>
+          <span>含突脸惊吓，可按 <kbd class="mono">M</kbd> 静音</span>
+        </span>
+        <nav class="legal-links" aria-label="隐私与条款">
+          <a href="/privacy">隐私政策</a>
+          <span aria-hidden="true">·</span>
+          <a href="/terms">服务条款</a>
+        </nav>
+      </footer>
     </div>
-  </div>
 
-  <!-- HUD -->
-  <div id="hud" class="hidden">
-    <div class="hud-top">
-      <div id="exit-guidance" class="hud-metric gate-metric" aria-label="终点直线距离与相对方向">
-        <span class="label">终点 · 直线距离</span>
-        <span class="value mono"><b id="exit-distance">—</b><small>米</small></span>
-        <span class="gate-bearing"><svg id="exit-bearing-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 16 15 10 12 4 15Z" /></svg><span id="exit-direction">—</span></span>
-      </div>
-      <div class="hud-metric">
-        <span class="label">用时</span>
-        <span id="run-time" class="value mono">0:00</span>
-      </div>
-      <div class="hud-metric">
-        <span class="label">回声冷却</span>
-        <div class="progress-bar">
-          <div id="echo-cooldown" class="progress-fill"></div>
+    <!-- HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-top glass-hud">
+        <div id="exit-guidance" class="hud-metric gate-metric" aria-label="终点直线距离与相对方向">
+          <span class="label">终点 · 直线距离</span>
+          <div class="gate-readout">
+            <span class="value mono"><b id="exit-distance">—</b><small>m</small></span>
+            <span class="gate-bearing">
+              <svg id="exit-bearing-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 16 15 10 12 4 15Z" /></svg>
+              <span id="exit-direction">—</span>
+            </span>
+          </div>
+        </div>
+        <div class="hud-divider" aria-hidden="true"></div>
+        <div class="hud-metric">
+          <span class="label">用时</span>
+          <span id="run-time" class="value mono">0:00</span>
+        </div>
+        <div class="hud-metric">
+          <span class="label">回声充能</span>
+          <div class="progress-bar">
+            <div id="echo-cooldown" class="progress-fill"></div>
+          </div>
+        </div>
+        <div class="hud-counts mono" aria-label="本局统计">
+          <span>回声 <b id="run-echoes">0</b></span>
+          <span>拾取 <b id="run-pickups">0</b></span>
         </div>
       </div>
-      <div class="hud-counts" aria-label="本局统计">
-        <span>回声 <b id="run-echoes" class="mono">0</b></span>
-        <span>拾取 <b id="run-pickups" class="mono">0</b></span>
+
+      <!-- Rotating minimap. Only shows cells the player has actually revealed. -->
+      <div class="minimap-frame glass-hud">
+        <canvas id="minimap" aria-label="旋转小地图：回声揭示墙体，持续标示终点旗帜、玩家、怪物与未拾取道具" aria-describedby="minimap-legend"></canvas>
+        <div class="minimap-label mono">RADAR</div>
+      </div>
+
+      <div id="minimap-legend" class="glass-hud" aria-label="小地图图例">
+        <span><svg class="legend-symbol legend-player" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1 12 12 7 9 2 12Z" /></svg>玩家</span>
+        <span><svg class="legend-symbol legend-exit" viewBox="0 0 14 14" aria-hidden="true"><path d="M4 11V3M4 3h7L9 5.5 11 8H4" /></svg>终点</span>
+        <span><svg class="legend-symbol legend-hunter" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="4" /></svg>怪物</span>
+        <span><svg class="legend-symbol legend-freeze" viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="3" width="8" height="8" /></svg>冰冻</span>
+        <span><svg class="legend-symbol legend-speed" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2 12 11H2Z" /></svg>加速</span>
+        <span><svg class="legend-symbol legend-phase" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1 13 7 7 13 1 7Z" /></svg>穿墙</span>
+        <small>远处标记靠边显示</small>
+      </div>
+
+      <div id="active-items" class="items-row" aria-label="生效中的道具"></div>
+      <div class="crosshair" aria-hidden="true"></div>
+    </div>
+
+    <!-- Pause -->
+    <div id="pause-screen" class="screen overlay-modal hidden">
+      <div class="modal-card glass-card">
+        <p class="eyebrow mono">SESSION PAUSED</p>
+        <h1 class="title modal-title">已暂停</h1>
+        <p class="modal-desc">迷宫与猎手已冻结在原地，随时返回继续探索。</p>
+        <div class="modal-actions">
+          <button id="resume" class="btn-primary" type="button">继续探索</button>
+          <button id="audio-toggle" class="btn-secondary" type="button" aria-pressed="false">声音开启 · M</button>
+          <button id="menu-from-pause" class="btn-ghost" type="button">返回主菜单</button>
+        </div>
       </div>
     </div>
 
-    <!-- Rotating minimap. Only shows cells the player has actually revealed. -->
-    <div class="minimap-frame">
-      <canvas id="minimap" aria-label="旋转小地图：回声揭示墙体，持续标示终点旗帜、玩家、怪物与未拾取道具" aria-describedby="minimap-legend"></canvas>
-      <div class="minimap-label mono">小地图</div>
-    </div>
+    <!-- Victory -->
+    <div id="victory-screen" class="screen overlay-modal hidden">
+      <div class="victory-card glass-card">
+        <div class="victory-hero">
+          <div class="victory-medal-stage">
+            <div class="victory-medal-aura" aria-hidden="true"></div>
+            <div id="victory-medal-art" class="victory-medal-art"></div>
+          </div>
+          <div class="victory-headline">
+            <p class="eyebrow mono">ESCAPED · 成功逃脱</p>
+            <div id="final-score" class="score-value mono">—</div>
+            <p class="victory-medal-caption">获得勋章 · <strong id="medal-earned">—</strong></p>
+          </div>
+        </div>
 
-    <div id="minimap-legend" aria-label="小地图图例">
-      <span><svg class="legend-symbol legend-player" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1 12 12 7 9 2 12Z" /></svg>玩家</span>
-      <span><svg class="legend-symbol legend-exit" viewBox="0 0 14 14" aria-hidden="true"><path d="M4 11V3M4 3h7L9 5.5 11 8H4" /></svg>终点</span>
-      <span><svg class="legend-symbol legend-hunter" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="4" /></svg>怪物</span>
-      <span><svg class="legend-symbol legend-freeze" viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="3" width="8" height="8" /></svg>冰冻</span>
-      <span><svg class="legend-symbol legend-speed" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2 12 11H2Z" /></svg>加速</span>
-      <span><svg class="legend-symbol legend-phase" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1 13 7 7 13 1 7Z" /></svg>穿墙</span>
-      <small>远处标记靠边显示</small>
-    </div>
-    <div id="active-items" class="items-row" aria-label="生效中的道具"></div>
-    <div class="crosshair"></div>
+        <div class="victory-metrics">
+          <div class="result-stat"><span class="label">用时</span><span id="final-time" class="value mono">0:00</span></div>
+          <div class="result-stat"><span class="label">挑战难度</span><span id="final-difficulty" class="value">—</span></div>
+          <div class="result-stat"><span class="label">成功回声</span><span id="final-echoes" class="value mono">0</span></div>
+          <div class="result-stat"><span class="label">玩家拾取</span><span id="final-pickups" class="value mono">0</span></div>
+        </div>
 
+        <div class="victory-panels">
+          <section class="personal-card" aria-label="本局计分账单">
+            <div class="board-status mono">回声代价 · 计分账单</div>
+            <div id="final-breakdown"></div>
+          </section>
+          <section class="personal-card" aria-label="我的最新名次">
+            <div id="board-status" class="board-status mono" role="status">—</div>
+            <div id="victory-personal-ranks" class="victory-ranks" aria-live="polite"></div>
+          </section>
+        </div>
 
-  </div>
-
-  <!-- Pause -->
-  <div id="pause-screen" class="screen hidden">
-    <div class="screen-content">
-      <h1 class="title">已暂停</h1>
-      <button id="resume" class="btn-primary">继续游戏</button>
-      <button id="audio-toggle" class="btn-secondary" aria-pressed="false">声音开启 · M</button>
-      <button id="menu-from-pause" class="btn-secondary">返回菜单</button>
-    </div>
-  </div>
-
-  <!-- Victory -->
-  <div id="victory-screen" class="screen hidden">
-    <div class="screen-content">
-      <h1 class="title">成功逃脱</h1>
-      <div class="result-box settlement-summary">
-        <div class="result-primary"><div class="label">本局分数</div><div id="final-score" class="score-value mono">—</div></div>
-        <div class="result-stat"><div class="label">用时</div><div id="final-time" class="value mono">0:00</div></div>
-        <div class="result-stat"><div class="label">挑战难度</div><div id="final-difficulty" class="value">—</div></div>
-        <div class="result-stat"><div class="label">成功回声</div><div id="final-echoes" class="value mono">0</div></div>
-        <div class="result-stat"><div class="label">玩家拾取</div><div id="final-pickups" class="value mono">0</div></div>
-        <div class="result-primary"><div class="label">获得勋章</div><div id="victory-medal-art" class="victory-medal-art"></div><div id="medal-earned" class="value">—</div></div>
+        <div class="victory-actions">
+          <button id="next-level" class="btn-primary" type="button" title="进入下一档难度并随机生成新地图">下一关</button>
+          <a id="victory-leaderboard-link" class="btn-secondary page-link" href="/leaderboard">查看完整竞技榜</a>
+          <button id="menu-from-victory" class="btn-ghost" type="button">返回菜单</button>
+        </div>
       </div>
-      <section class="personal-card" aria-label="本局计分账单"><div class="board-status mono">回声代价 · 计分账单</div><div id="final-breakdown"></div></section>
-      <section class="personal-card" aria-label="我的最新名次">
-        <div id="board-status" class="board-status mono" role="status">—</div>
-        <div id="victory-personal-ranks" aria-live="polite"></div>
-      </section>
-      <a id="victory-leaderboard-link" class="btn-secondary page-link" href="./leaderboard.html">查看完整竞技榜</a>
-      <button id="next-level" class="btn-primary" title="进入下一档难度并随机生成新地图">下一关</button>
-      <button id="menu-from-victory" class="btn-secondary">返回菜单</button>
     </div>
-  </div>
 
-  <!-- Death -->
-  <div id="death-screen" class="screen hidden">
-    <div class="screen-content">
-      <h1 class="title">信号丢失</h1>
-      <p class="subtitle">被怪物抓住了。保持难度，换张随机地图再挑战。</p>
-      <div class="result-box">
-        <div class="label">本局用时</div>
-        <div id="death-time" class="value mono">0:00</div>
-        <div class="label">挑战难度</div>
-        <div id="death-difficulty" class="value">—</div>
+    <!-- Death -->
+    <div id="death-screen" class="screen overlay-modal hidden">
+      <div class="modal-card glass-card death-card">
+        <p class="eyebrow mono danger-text">SIGNAL LOST · 信号中断</p>
+        <h1 class="title modal-title">已被猎手捕获</h1>
+        <p class="modal-desc">保留当前难度，切换全新随机迷宫再度突围。</p>
+        <div class="death-stats">
+          <div class="result-stat"><span class="label">存活用时</span><span id="death-time" class="value mono">0:00</span></div>
+          <div class="result-stat"><span class="label">挑战难度</span><span id="death-difficulty" class="value">—</span></div>
+        </div>
+        <div class="modal-actions">
+          <button id="restart" class="btn-primary btn-danger-primary" type="button" title="保持当前难度，重新随机生成迷宫、怪物与道具">重新挑战</button>
+          <button id="menu-from-death" class="btn-ghost" type="button">返回主菜单</button>
+        </div>
       </div>
-      <button id="restart" class="btn-primary" title="保持当前难度，重新随机生成迷宫、怪物与道具">重新挑战</button>
-      <button id="menu-from-death" class="btn-secondary">返回菜单</button>
     </div>
   </div>
 
-  <noscript><div class="screen"><div class="screen-content"><h1 class="title">回声迷宫 · Echo Maze</h1><p class="subtitle">需要启用 JavaScript 才能游玩</p><p>回声迷宫是一款免费的第一人称网页迷宫追逐游戏。用回声短暂照亮路线，同时暴露位置并引来怪物。</p><nav class="legal-links" aria-label="隐私与条款"><a href="/privacy">隐私政策</a><span>·</span><a href="/terms">服务条款</a></nav></div></div></noscript>
+  <!-- Dedicated SPA View Layer (/leaderboard, /privacy, /terms, /admin) -->
+  <div id="page-layer" class="app-layer page-layer" hidden></div>
+
+  <noscript>
+    <div style="min-height:100vh;display:grid;place-items:center;padding:24px;background:#05070C;color:#CBD5E1;font-family:sans-serif;text-align:center;">
+      <div style="max-width:520px;display:grid;gap:14px;">
+        <h1 style="color:#F1F5F9;margin:0;">回声迷宫 · Echo Maze</h1>
+        <p style="margin:0;">需要启用 JavaScript 才能游玩。回声迷宫是一款免费的第一人称网页迷宫追逐游戏，用回声短暂照亮路线，同时暴露位置并引来怪物。</p>
+        <p style="margin:0;font-size:13px;color:#8594AB;">支持完全离线游玩；可选 Google 登录以参与云端竞技榜，仅使用基本资料范围（openid、email、profile）。</p>
+      </div>
+    </div>
+  </noscript>
+
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

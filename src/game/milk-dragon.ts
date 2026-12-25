@@ -1,104 +1,385 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 
-let template: Promise<THREE.Object3D> | null = null;
-function loadTemplate(): Promise<THREE.Object3D> {
-  if (!template) {
-    const url = new URL('models/nailong.glb', document.baseURI).href;
-    template = new GLTFLoader().loadAsync(url).then(({ scene }) => {
-      scene.updateMatrixWorld(true);
-      const normalized = new THREE.Group();
-      // The export has centimetre and mirrored node transforms. Bake them
-      // into geometry once; all instances then use metres, Y-up and +Z-front.
-      scene.traverse((object) => {
-        if (!(object instanceof THREE.Mesh)) return;
-        const geometry = object.geometry.clone().applyMatrix4(object.matrixWorld);
-        if (object.matrixWorld.determinant() < 0 && geometry.index) {
-          const index = geometry.index;
-          for (let i = 0; i < index.count; i += 3) {
-            const a = index.getX(i + 1); index.setX(i + 1, index.getX(i + 2)); index.setX(i + 2, a);
-          }
-          index.needsUpdate = true;
-        }
-        const material = object.material as THREE.Material;
-        normalized.add(new THREE.Mesh(geometry, material));
-      });
-      const box = new THREE.Box3().setFromObject(normalized);
-      const scale = 1.95 / (box.max.y - box.min.y);
-      for (const child of normalized.children) {
-        const mesh = child as THREE.Mesh;
-        mesh.geometry.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
-        mesh.geometry.scale(scale, scale, scale);
-        // The baked export already faces +Z, matching navigation. A half-turn
-        // would make the hunter approach backwards, showing its back bumps.
-        mesh.geometry.computeBoundingBox();
-      }
-      return normalized;
-    });
-  }
-  return template;
+interface NailongTemplate {
+  scene: THREE.Object3D;
+  animations: THREE.AnimationClip[];
+  scale: number;
+  offsetY: number;
 }
 
-/** Uploaded model, solid yellow. No UV painting or generated replacement. */
+const TARGET_HEIGHT = 1.84;
+
+let templatePromise: Promise<NailongTemplate> | null = null;
+
+function loadTemplate(): Promise<NailongTemplate> {
+  if (!templatePromise) {
+    const url = new URL('models/nailong.glb', document.baseURI).href;
+    templatePromise = new GLTFLoader().loadAsync(url).then((gltf) => {
+      gltf.scene.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(gltf.scene);
+      const height = Math.max(0.01, box.max.y - box.min.y);
+      const scale = TARGET_HEIGHT / height;
+      const offsetY = -box.min.y * scale;
+      return {
+        scene: gltf.scene,
+        animations: gltf.animations ?? [],
+        scale,
+        offsetY,
+      };
+    });
+  }
+  return templatePromise;
+}
+
+interface EmissiveEntry {
+  material: THREE.MeshStandardMaterial;
+  baseEmissiveIntensity: number;
+  baseEmissive: THREE.Color;
+}
+
+/**
+ * Custom multi-material rigged Nailong (Milk Dragon) chaser with skeletal
+ * AnimationMixer blending seamlessly across idle, walk, run (speed-driven)
+ * and a dynamic arms-out jumpscare lunge pose.
+ */
 export class MilkDragonModel {
   readonly group = new THREE.Group();
   readonly loaded: Promise<void>;
   modelRoot: THREE.Object3D | null = null;
+
   private disposed = false;
-  private fallback = new THREE.Group();
-  private readonly skin = new THREE.MeshStandardMaterial({
-    color: '#F5C528', roughness: 0.64, metalness: 0,
-    emissive: '#F5C528', emissiveIntensity: 0.28,
-  });
-  private readonly bodyLight = new THREE.PointLight('#FFE1A0', 5.4, 5, 2);
+  private readonly fallback = new THREE.Group();
   private readonly fallbackGeometry: THREE.BufferGeometry[] = [];
+  private readonly fallbackMaterial = new THREE.MeshStandardMaterial({
+    color: '#F5C528',
+    roughness: 0.45,
+    metalness: 0,
+    emissive: '#F5C528',
+    emissiveIntensity: 0.28,
+  });
+
+  private readonly bodyLight = new THREE.PointLight('#FFE6B3', 2.6, 5.4, 2);
+  private readonly rimLight = new THREE.PointLight('#FFD27A', 1.0, 4.0, 2);
+
+  private mixer: THREE.AnimationMixer | null = null;
+  private idleAction: THREE.AnimationAction | null = null;
+  private walkAction: THREE.AnimationAction | null = null;
+  private runAction: THREE.AnimationAction | null = null;
+
+  private readonly clonedMaterials: THREE.Material[] = [];
+  private readonly emissiveEntries: EmissiveEntry[] = [];
+  private readonly bones = new Map<string, THREE.Object3D>();
+  private readonly boneRestQuat = new Map<string, THREE.Quaternion>();
+
+  private smoothSpeed = 0;
+  private currentGait: 'idle' | 'walk' | 'run' | 'jumpscare' = 'idle';
+  private jumpscareActive = false;
 
   constructor() {
     this.group.name = 'nailong';
-    this.bodyLight.position.set(0, 1.55, 1.25);
-    this.group.add(this.bodyLight);
-    // Never leave an invisible hunter while the asset is still loading.
-    for (const [radius, y] of [[0.56, 0.72], [0.45, 1.55]]) {
+    // Front key light & subtle top-back rim light keep the dragon vivid and readable in dark corridors.
+    this.bodyLight.position.set(0, 1.52, 1.32);
+    this.rimLight.position.set(0, 2.05, -0.95);
+    this.group.add(this.bodyLight, this.rimLight);
+
+    // Lightweight yellow placeholder until the rigged GLB resolves.
+    for (const [radius, y] of [[0.52, 0.72], [0.42, 1.52]]) {
       const geo = new THREE.SphereGeometry(radius, 18, 14);
-      const mesh = new THREE.Mesh(geo, this.skin);
-      mesh.position.y = y; this.fallback.add(mesh); this.fallbackGeometry.push(geo);
+      const mesh = new THREE.Mesh(geo, this.fallbackMaterial);
+      mesh.position.y = y;
+      this.fallback.add(mesh);
+      this.fallbackGeometry.push(geo);
     }
     this.group.add(this.fallback);
     this.loaded = this.loadModel();
   }
 
+  get gaitState(): 'idle' | 'walk' | 'run' | 'jumpscare' {
+    return this.currentGait;
+  }
+
   private async loadModel(): Promise<void> {
     try {
-      const source = await loadTemplate();
+      const tpl = await loadTemplate();
       if (this.disposed) return;
-      this.modelRoot = source.clone(true);
-      this.modelRoot.traverse((object) => {
-        if (object instanceof THREE.Mesh) { object.material = this.skin; object.frustumCulled = false; }
+
+      const wrapper = new THREE.Group();
+      wrapper.name = 'nailong-rig-wrapper';
+
+      const instance = SkeletonUtils.clone(tpl.scene);
+      // BoneDry authors locomotion forward along +X; rotate -90 deg around Y so +X -> +Z
+      // matching EchoMaze hunter navigation and camera-space jumpscare orientation.
+      instance.rotation.y = -Math.PI / 2;
+      instance.scale.setScalar(tpl.scale);
+      instance.position.y = tpl.offsetY;
+
+      instance.traverse((object) => {
+        if (object instanceof THREE.Bone || object.type === 'Bone') {
+          this.bones.set(object.name, object);
+          this.boneRestQuat.set(object.name, object.quaternion.clone());
+        }
+        if (!(object instanceof THREE.Mesh)) return;
+        object.frustumCulled = false;
+
+        const enhanceMaterial = (raw: THREE.Material): THREE.Material => {
+          const cloned = raw.clone();
+          this.clonedMaterials.push(cloned);
+          if (cloned instanceof THREE.MeshStandardMaterial) {
+            const name = cloned.name.toLowerCase();
+            if (name.includes('pupil')) {
+              // Glossy deadpan jet-black frog pupil catches crisp studio specular dot naturally
+              cloned.color.set('#050507');
+              cloned.emissive.set('#020204');
+              cloned.emissiveIntensity = 0.01;
+              cloned.roughness = 0.03;
+              cloned.metalness = 0.05;
+              cloned.envMapIntensity = 2.0;
+            } else if (name.includes('eye_green') || name.includes('eye')) {
+              // Iconic bulging mint-green frog eyeball with glassy wet luster
+              cloned.color.set('#7ec86c');
+              cloned.emissive.set('#4f9940');
+              cloned.emissiveIntensity = 0.14;
+              cloned.roughness = 0.06;
+              cloned.metalness = 0.02;
+              cloned.envMapIntensity = 1.35;
+            } else if (name.includes('mouth')) {
+              cloned.color.set('#140d07');
+              cloned.emissive.set('#080502');
+              cloned.emissiveIntensity = 0.02;
+              cloned.roughness = 0.42;
+            } else {
+              // Rich warm butter-yellow/cream/olive satin shading: readable in dark corridors
+              // without washing out into pale lemon under studio IBL + headlamp lighting.
+              cloned.emissive.copy(cloned.color);
+              cloned.emissiveIntensity = 0.10;
+              cloned.envMapIntensity = 0.24;
+            }
+            this.emissiveEntries.push({
+              material: cloned,
+              baseEmissiveIntensity: cloned.emissiveIntensity,
+              baseEmissive: cloned.emissive.clone(),
+            });
+          }
+          return cloned;
+        };
+
+        if (Array.isArray(object.material)) {
+          object.material = object.material.map(enhanceMaterial);
+        } else if (object.material) {
+          object.material = enhanceMaterial(object.material);
+        }
       });
+
+      wrapper.add(instance);
+      this.modelRoot = wrapper;
       this.group.remove(this.fallback);
-      this.group.add(this.modelRoot);
+      this.group.add(wrapper);
+
+      if (tpl.animations.length > 0) {
+        this.mixer = new THREE.AnimationMixer(instance);
+        const byName = new Map(tpl.animations.map((clip) => [clip.name.toLowerCase(), clip]));
+        const idleClip = byName.get('idle') ?? tpl.animations[0];
+        const walkClip = byName.get('walk') ?? idleClip;
+        const runClip = byName.get('run') ?? walkClip;
+
+        this.idleAction = this.mixer.clipAction(idleClip);
+        this.walkAction = this.mixer.clipAction(walkClip);
+        this.runAction = this.mixer.clipAction(runClip);
+
+        this.idleAction.play();
+        this.walkAction.play();
+        this.runAction.play();
+
+        this.idleAction.setEffectiveWeight(1);
+        this.walkAction.setEffectiveWeight(0);
+        this.runAction.setEffectiveWeight(0);
+
+        // Evaluate initial frame immediately so skinned geometry is bound before first render.
+        this.mixer.update(0.001);
+      }
     } catch (error) {
       console.warn('[Echo Maze] Model unavailable; yellow fallback active.', error);
     }
   }
 
-  animate(time: number, walk: number, aggression: number, frozen: boolean): void {
-    const target = this.modelRoot ?? this.fallback;
-    const gait = frozen ? 0 : Math.min(1, walk);
-    target.rotation.z = Math.sin(time * (3 + gait * 5)) * 0.045 * gait;
-    target.position.y = Math.abs(Math.sin(time * 8)) * 0.022 * gait;
-    target.rotation.x = frozen ? 0 : aggression * 0.055;
-    // Keep the skin yellow even while frozen; the surrounding cool light is
-    // enough to communicate the pickup without repainting the entire dragon.
-    this.skin.emissiveIntensity = frozen ? 0.34 : 0.28;
-    this.bodyLight.color.set(frozen ? '#B9DAE8' : '#FFE1A0');
-    this.bodyLight.intensity = 5.4 + aggression * 1.3;
+  /**
+   * Drive skeletal idle / walk / run locomotion smoothly from actual ground speed (m/s).
+   * - Low speed / stationary -> idle breathing + tail sway
+   * - Patrol / normal pursuit (~1.0–3.2 m/s) -> rhythmic waddling walk
+   * - Surge / high-speed pursuit (>3.2 m/s or surging) -> forward-leaning energetic sprint
+   */
+  animate(
+    delta: number,
+    time: number,
+    speedMps: number,
+    aggression: number,
+    frozen: boolean,
+    surging = false,
+  ): void {
+    this.jumpscareActive = false;
+    const clampedDelta = Math.min(0.1, Math.max(0, delta));
+
+    // Smooth speed slightly to avoid abrupt weight snapping around corners.
+    const targetSpeed = frozen ? 0 : Math.max(0, speedMps);
+    this.smoothSpeed = THREE.MathUtils.damp(this.smoothSpeed, targetSpeed, 10, clampedDelta);
+
+    // Effective locomotion speed: surging after an echo pushes earlier into full run gait.
+    const effectiveSpeed = this.smoothSpeed * (surging ? 1.18 : 1.0);
+
+    // Blend weights: idle -> walk -> run strictly from speed
+    let idleW = 1;
+    let walkW = 0;
+    let runW = 0;
+    if (effectiveSpeed > 0.12) {
+      const moveFactor = THREE.MathUtils.smoothstep(effectiveSpeed, 0.12, 0.85);
+      // Walk dominates ~0.8..2.9 m/s; smoothly transitions into Run across 2.7..4.3 m/s.
+      const runFactor = THREE.MathUtils.smoothstep(effectiveSpeed, 2.65, 4.25);
+      idleW = 1 - moveFactor;
+      walkW = moveFactor * (1 - runFactor);
+      runW = moveFactor * runFactor;
+    }
+
+    this.currentGait = runW >= 0.5 ? 'run' : walkW >= 0.35 ? 'walk' : 'idle';
+
+    if (this.mixer && this.idleAction && this.walkAction && this.runAction) {
+      if (frozen) {
+        // Freeze mid-stride like an ice statue while keeping lighting cue cool.
+        this.mixer.timeScale = 0;
+      } else {
+        this.mixer.timeScale = 1;
+        this.idleAction.setEffectiveWeight(idleW);
+        this.walkAction.setEffectiveWeight(walkW);
+        this.runAction.setEffectiveWeight(runW);
+
+        // Scale clip playback cadence to match ground speed cleanly.
+        this.idleAction.setEffectiveTimeScale(1.0);
+        this.walkAction.setEffectiveTimeScale(THREE.MathUtils.clamp(this.smoothSpeed / 2.25, 0.55, 1.85));
+        this.runAction.setEffectiveTimeScale(THREE.MathUtils.clamp(this.smoothSpeed / 3.45, 0.78, 2.05));
+
+        this.mixer.update(clampedDelta);
+
+        // Subtle secondary expressiveness: lively sprint lean + waddle roll + counter-wagging tail
+        if (this.modelRoot) {
+          const strideRate = runW > 0.5 ? 11.5 : 6.8;
+          this.modelRoot.rotation.z = Math.sin(time * strideRate) * (0.022 * walkW + 0.032 * runW);
+          this.modelRoot.rotation.x = runW * 0.09 + aggression * 0.03;
+          this.modelRoot.position.y = 0;
+        }
+      }
+    } else {
+      // Fallback sphere animation while GLB is loading.
+      const gait = frozen ? 0 : Math.min(1, this.smoothSpeed / 3.2);
+      this.fallback.rotation.z = Math.sin(time * (3 + gait * 5)) * 0.045 * gait;
+      this.fallback.position.y = Math.abs(Math.sin(time * 8)) * 0.022 * gait;
+      this.fallback.rotation.x = frozen ? 0 : aggression * 0.055;
+    }
+
+    // Lighting & subtle frozen frost tint without repainting away Nailong's iconic yellow.
+    for (const entry of this.emissiveEntries) {
+      if (frozen) {
+        entry.material.emissive.copy(entry.baseEmissive).lerp(new THREE.Color('#7dd3fc'), 0.42);
+        entry.material.emissiveIntensity = Math.min(1.0, entry.baseEmissiveIntensity + 0.14);
+      } else {
+        entry.material.emissive.copy(entry.baseEmissive);
+        entry.material.emissiveIntensity = entry.baseEmissiveIntensity + (surging ? 0.05 : 0);
+      }
+    }
+    this.bodyLight.color.set(frozen ? '#9ADBF5' : '#FFE6B3');
+    this.bodyLight.intensity = (frozen ? 2.4 : 2.6) + aggression * 0.7;
+    this.rimLight.color.set(frozen ? '#7DD3FC' : '#FFD27A');
+    this.rimLight.intensity = frozen ? 1.5 : 0.9 + aggression * 0.45;
+  }
+
+  /**
+   * Dramatic close-up lunge pose played during the 1.25s camera-space jumpscare:
+   * arms flung wide & reaching toward the player, slight forward pounce, menacing head jitter.
+   */
+  animateJumpscare(elapsed: number): void {
+    this.currentGait = 'jumpscare';
+    if (!this.jumpscareActive) {
+      this.jumpscareActive = true;
+      if (this.mixer && this.idleAction && this.walkAction && this.runAction) {
+        this.idleAction.setEffectiveWeight(0);
+        this.walkAction.setEffectiveWeight(0);
+        this.runAction.setEffectiveWeight(0);
+        // Reset every bone to its clean bind/rest orientation before posing the lunge.
+        this.boneRestQuat.forEach((quat, name) => {
+          const bone = this.bones.get(name);
+          if (bone) bone.quaternion.copy(quat);
+        });
+      }
+    }
+
+    const lunge = 1 - (1 - THREE.MathUtils.clamp(elapsed / 0.22, 0, 1)) ** 3;
+    const shiver = Math.sin(elapsed * 26) * 0.045 * Math.exp(-elapsed * 1.4);
+
+    if (this.modelRoot) {
+      this.modelRoot.position.set(0, 0, 0);
+      this.modelRoot.rotation.set(0.08 * lunge, 0, shiver);
+    }
+
+    // Pose upper arms raised & reaching forward toward camera + lively menacing wiggle
+    const poseBone = (name: string, rx: number, ry: number, rz: number): void => {
+      const bone = this.bones.get(name);
+      const rest = this.boneRestQuat.get(name);
+      if (!bone || !rest) return;
+      const offset = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+      bone.quaternion.copy(rest).multiply(offset);
+    };
+
+    const wave = Math.sin(elapsed * 14) * 0.08;
+    poseBone('chest', 0, 0, 0.12 * lunge);
+    poseBone('head', shiver * 1.1, 0, -0.08 * lunge);
+    poseBone('upper_arm_L', -0.45 * lunge, 0.65 * lunge + wave, 0.72 * lunge);
+    poseBone('forearm_L', 0, 0.35 * lunge, 0.35 * lunge);
+    poseBone('upper_arm_R', 0.45 * lunge, -0.65 * lunge - wave, 0.72 * lunge);
+    poseBone('forearm_R', 0, -0.35 * lunge, 0.35 * lunge);
+
+    // JumpscareSequence already provides bright directional + hemisphere + rim lights; dial down
+    // local self-lights so Naiwa's glossy frog eyes and yellow pear face stay sculpted and crisp.
+    for (const entry of this.emissiveEntries) {
+      entry.material.emissive.copy(entry.baseEmissive);
+      entry.material.emissiveIntensity = entry.baseEmissiveIntensity * 0.25;
+    }
+    this.bodyLight.color.set('#FFE6B3');
+    this.bodyLight.intensity = 0.25;
+    this.rimLight.intensity = 0.20;
+  }
+
+  /** Clear jumpscare override and return control cleanly to the AnimationMixer. */
+  endJumpscare(): void {
+    if (!this.jumpscareActive) return;
+    this.jumpscareActive = false;
+    if (this.modelRoot) {
+      this.modelRoot.rotation.set(0, 0, 0);
+      this.modelRoot.position.set(0, 0, 0);
+    }
+    this.boneRestQuat.forEach((quat, name) => {
+      const bone = this.bones.get(name);
+      if (bone) bone.quaternion.copy(quat);
+    });
   }
 
   dispose(): void {
     this.disposed = true;
-    this.skin.dispose();
+    this.mixer?.stopAllAction();
+    this.mixer = null;
+    if (this.modelRoot) {
+      const disposedSkeletons = new Set<THREE.Skeleton>();
+      this.modelRoot.traverse((object) => {
+        if (object instanceof THREE.SkinnedMesh && object.skeleton && !disposedSkeletons.has(object.skeleton)) {
+          disposedSkeletons.add(object.skeleton);
+          object.skeleton.dispose();
+        }
+      });
+    }
+    this.clonedMaterials.forEach((material) => material.dispose());
+    this.clonedMaterials.length = 0;
+    this.emissiveEntries.length = 0;
+    this.fallbackMaterial.dispose();
     this.fallbackGeometry.forEach((geometry) => geometry.dispose());
-    // Template geometry is shared by all instances; never dispose it here.
+    // Shared GLB template geometries are reused across instances and never disposed per hunter.
   }
 }

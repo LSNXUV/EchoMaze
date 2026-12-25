@@ -1,0 +1,45 @@
+# Echo Maze — Naiwa (Milk Frog / 奶蛙) Rig & Speed-Varied Locomotion Pack
+# Rigid `face` child bone under `head` keeps bulging green frog eyes, pupils, and
+# slit mouth 100% distortion-free during energetic sprints and jumpscare lunges.
+# Clips exported in public/models/nailong.glb: idle, walk, run.
+
+asm = load("nailong_static.glb")
+
+rig = skeleton("naiwa")
+  | bone("pelvis",      head=(0.00,  0.00, 0.65), tail=(0.00,  0.00, 0.84), tag="root")
+  | bone("spine",       parent="pelvis",      head=(0.00,  0.00, 0.84), tail=(0.01,  0.00, 1.22), tag="spine")
+  | bone("chest",       parent="spine",       head=(0.01,  0.00, 1.22), tail=(0.01,  0.00, 1.40), tag="chest")
+  | bone("head",        parent="chest",       head=(0.01,  0.00, 1.40), tail=(0.01,  0.00, 1.84), tag="head")
+  | bone("face",        parent="head",        head=(0.06,  0.00, 1.58), tail=(0.28,  0.00, 1.58), tag="head")
+  | bone("thigh_L",     parent="pelvis",      head=(0.00,  0.23, 0.61), tail=(0.02,  0.24, 0.34), tag="leg_L")
+  | bone("shin_L",      parent="thigh_L",     head=(0.02,  0.24, 0.34), tail=(0.01,  0.23, 0.06), tag="leg_L")
+  | bone("foot_L",      parent="shin_L",      head=(0.01,  0.23, 0.06), tail=(0.25,  0.25, 0.03), tag="foot_L")
+  | bone("thigh_R",     parent="pelvis",      head=(0.00, -0.23, 0.61), tail=(0.02, -0.24, 0.34), tag="leg_R")
+  | bone("shin_R",      parent="thigh_R",     head=(0.02, -0.24, 0.34), tail=(0.01, -0.23, 0.06), tag="leg_R")
+  | bone("foot_R",      parent="shin_R",      head=(0.01, -0.23, 0.06), tail=(0.25, -0.25, 0.03), tag="foot_R")
+  | bone("upper_arm_L", parent="chest",       head=(0.00,  0.35, 1.27), tail=(0.00,  0.54, 1.04), tag="arm_L")
+  | bone("forearm_L",   parent="upper_arm_L", head=(0.00,  0.54, 1.04), tail=(0.04,  0.59, 0.62), tag="arm_L")
+  | bone("upper_arm_R", parent="chest",       head=(0.00, -0.35, 1.27), tail=(0.00, -0.54, 1.04), tag="arm_R")
+  | bone("forearm_R",   parent="upper_arm_R", head=(0.00, -0.54, 1.04), tail=(0.04, -0.59, 0.62), tag="arm_R")
+  | bind_skin(mesh="asm", res=48, mode="lbs")
+
+idle = rig
+  | animate(name="idle", duration=2.0, fps=30, loop=true)
+  | idle_breathe(amp=1.25)
+  | polish_motion(passes=2)
+
+walk = rig
+  | animate(name="walk", duration=0.92, fps=30, loop=true)
+  | walk_cycle(stride=0.66, speed=1.18)
+  | root_motion("in_place")
+  | foot_lock(thresh=0.04)
+  | polish_motion(passes=3)
+
+run = rig
+  | animate(name="run", duration=0.58, fps=30, loop=true)
+  | run_cycle(speed=2.95, stride=1.24)
+  | root_motion("in_place")
+  | foot_lock(thresh=0.04)
+  | polish_motion(passes=3)
+
+packed = rig | pack_clips([idle, walk, run])

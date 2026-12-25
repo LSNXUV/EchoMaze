@@ -1,0 +1,58 @@
+# Echo Maze — Heroic Industrial-Sci-Fi Extraction Gate (Exit Beacon Portal)
+# Z-up, meters, grounded dead-flat at Z = 0, centered at (0,0,0).
+# Footprint fits comfortably inside 4m x 4m cell (max radius 1.38m, height 3.04m < 3.40m ceiling).
+# 4 gantry pylons sit at 45/135/225/315 deg so all 4 cardinal (N/S/E/W) approaches are wide open!
+
+smooth(32)
+
+# 1. Heavy Chamfered Octagonal Steel Extraction Floor Platform
+_deck_outer = cyl(1.36, 0.14, segs=8, z0=0) | rot(0, 0, 22.5) | bevel(top_rim, 0.035, segs=2)
+_deck_pit = cyl(0.96, 0.10, segs=24, z0=0.07)
+_deck_step = cyl(1.14, 0.06, segs=8, z0=0.12) | rot(0, 0, 22.5) | cut(cyl(0.96, 0.20, segs=24, z0=0.05))
+_deck_hub = cyl(0.42, 0.11, segs=8, z0=0.02) | rot(0, 0, 22.5)
+_deck_spoke = box(1.88, 0.09, 0.045, z0=0.06) | radial(4)
+_bollard = cyl(0.085, 0.24, segs=8, z0=0.08) | bevel(top_rim, 0.015, segs=2) | move(1.18, 0, 0) | rot(0, 0, 22.5) | radial(8)
+
+platform_base = union([_deck_outer | cut(_deck_pit), _deck_step, _deck_hub, _deck_spoke, _bollard]) | mat("gate_dark_steel", color=(0.20, 0.21, 0.24), metallic=0.84, roughness=0.38)
+
+# 2. 4 Sculpted Architectural Diagonal Gantry Pylons (at 45/135/225/315 deg!)
+# Heavy splayed buttress foot + fluted structural column + inward-cantilevered arch + armored conduit
+_foot = box(0.46, 0.34, 0.36, z0=0.06) | bevel(top_rim, 0.045, segs=2) | move(1.10, 0, 0)
+_pylon_path = bezier([(1.12, 0, 0.34), (1.16, 0, 1.35), (1.14, 0, 2.25), (0.94, 0, 2.74)], segs=18)
+_pylon_col = sweep(rect2d(0.22, 0.24) | fillet2d(0.03, segs=2), _pylon_path, scales=[1.15, 1.00, 0.96, 0.84])
+_brace_path = bezier([(1.28, 0, 0.30), (1.28, 0, 1.15), (1.24, 0, 1.90), (1.14, 0, 2.42)], segs=12)
+_conduit = sweep(circle2d(0.042, segs=10), _brace_path)
+_collar1 = box(0.30, 0.30, 0.11) | bevel(all, 0.015, segs=2) | move(1.15, 0, 0.95)
+_collar2 = box(0.30, 0.30, 0.11) | bevel(all, 0.015, segs=2) | move(1.15, 0, 1.78)
+_collar3 = box(0.28, 0.28, 0.11) | bevel(all, 0.015, segs=2) | move(1.06, 0, 2.52)
+
+_one_pylon = union([_foot, _pylon_col, _conduit, _collar1, _collar2, _collar3]) | rot(0, 0, 45)
+gantry_pylons = _one_pylon | radial(4) | mat("gate_gunmetal", color=(0.30, 0.32, 0.36), metallic=0.86, roughness=0.30)
+
+# 3. Overhead Cantilevered Octagonal Emitter Crown Canopy (z = 2.66..3.04m)
+_crown_outer = cyl(1.16, 0.24, segs=8, z0=2.70) | rot(0, 0, 22.5) | bevel(top_rim, 0.03, segs=2) | bevel(bottom_rim, 0.03, segs=2)
+_crown_hole = cyl(0.82, 0.40, segs=24, z0=2.62)
+_crown_ring = _crown_outer | cut(_crown_hole)
+_crown_cap = cyl(0.56, 0.14, segs=8, z0=2.88) | rot(0, 0, 22.5) | bevel(top_rim, 0.025, segs=2)
+_crown_arm = box(1.96, 0.12, 0.10, z0=2.84) | rot(0, 0, 45) | radial(2)
+_emitter_bell = cone(0.34, 0.16, 0.22, segs=16) | move(0, 0, 2.75)
+
+overhead_crown = union([_crown_ring, _crown_cap, _crown_arm, _emitter_bell]) | mat("gate_bronze_steel", color=(0.40, 0.36, 0.30), metallic=0.84, roughness=0.32)
+
+# 4. Warm Amber-Gold Emissive Industrial Beacon Trim (floor ring + pylon inner light strips + overhead halos)
+_floor_ring = torus(0.95, 0.036, segs=48, rings=10) | move(0, 0, 0.13)
+_floor_inner = torus(0.45, 0.024, segs=36, rings=8) | move(0, 0, 0.135)
+_strip_path = bezier([(0.98, 0, 0.40), (1.01, 0, 1.35), (0.99, 0, 2.20), (0.85, 0, 2.65)], segs=14)
+_light_strip = sweep(rect2d(0.042, 0.072), _strip_path) | rot(0, 0, 45) | radial(4)
+_halo_upper = torus(0.84, 0.038, segs=48, rings=10) | move(0, 0, 2.70)
+_halo_crown = cyl(1.175, 0.048, segs=8, z0=2.80) | rot(0, 0, 22.5) | cut(cyl(1.13, 0.10, segs=8, z0=2.77) | rot(0, 0, 22.5))
+
+amber_lights = union([_floor_ring, _floor_inner, _light_strip, _halo_upper, _halo_crown]) | mat("gate_amber_glow", color=(1.0, 0.74, 0.28), emissive=(1.0, 0.64, 0.14), metallic=0.05, roughness=0.18)
+
+# 5. Floating Sculpted Extraction Beacon Core (centered at origin inside Three.js so it spins cleanly!)
+# Modeled around (0,0,0) and placed at z = 2.18 inside world.ts? No — let's place at z = 2.22 in GLB,
+# and Three.js can spin beacon_crystal around its own local Y axis (x=0, z=0 -> centered on Y axis!).
+_bc_top = cone(0.22, 0.015, 0.34, segs=8) | move(0, 0, 2.38)
+_bc_bot = cone(0.015, 0.22, 0.34, segs=8) | move(0, 0, 2.04)
+_bc_collar = torus(0.32, 0.020, segs=32, rings=8) | move(0, 0, 2.21)
+beacon_crystal = union([_bc_top, _bc_bot, _bc_collar]) | flat() | mat("gate_beacon_core", color=(1.0, 0.84, 0.42), emissive=(1.0, 0.72, 0.22), metallic=0.15, roughness=0.10)
