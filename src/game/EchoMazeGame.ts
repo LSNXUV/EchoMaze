@@ -37,14 +37,23 @@ import { exitNavigation } from './exit-navigation';
 import { JumpscareSequence } from './jumpscare';
 import { segmentHitsWall } from './walls';
 import { renderVictoryMedal } from '../ui/medal-art';
-import { loadMedals, renderMedalRack, saveMedal, setMedalPlayer, replaceCloudMedals, clearOldMedalCaches } from './medals';
+import {
+  loadMedals,
+  renderMedalProgressSummary,
+  renderMedalRack,
+  saveMedal,
+  setMedalPlayer,
+  replaceCloudMedals,
+  clearOldMedalCaches,
+  type MedalsState,
+} from './medals';
 import { scoreRun, type RunResult } from './scoring';
 import type { CompetitionSnapshot } from './competition';
 import { loadGameSettings } from './settings';
 import { getActiveSettings, type GameSettings } from './settings-contract';
 import { formatTimeMs, formatNumber, renderPersonalSummary, renderSettlement } from '../ui/competition-view';
 import { isAudioMuted, onAudioMuteChange, setAudioMuted } from '../ui/sound-state';
-import { animateScoreCounter, syncSegmentedIndicator, triggerRipple } from '../ui/effects';
+import { animateScoreCounter, triggerRipple } from '../ui/effects';
 import { uiAudio } from '../ui/ui-audio';
 
 export type GameState = 'menu' | 'playing' | 'paused' | 'jumpscare' | 'victory' | 'death';
@@ -129,6 +138,7 @@ export class EchoMazeGame {
   private runCloudEligible = false;
   private settingsRefresh: Promise<boolean> | null = null;
   private competitionSnapshot: CompetitionSnapshot | null = null;
+  private currentMedalsState: MedalsState = { best: {} };
   private stepTimer = 0;
   private attemptId = 0;
   private boardRefreshId = 0;
@@ -199,8 +209,8 @@ export class EchoMazeGame {
         this.syncAudioToggleUi(muted);
       }),
     );
+    this.syncMedalDeck({ best: {} });
     if (!this.testMode) {
-      renderMedalRack(document.getElementById('medal-rack'), { best: {} }, this.difficulty);
       void this.refreshMenuBoard();
     }
     this.render();
@@ -239,30 +249,31 @@ export class EchoMazeGame {
       this.nextLevel();
     });
 
-    const diffButtons = document.querySelectorAll<HTMLButtonElement>('[data-difficulty]');
-    diffButtons.forEach((btn) => {
-      // Reflect the default selection so the player can see what START will run.
-      btn.classList.toggle('active', btn.dataset.difficulty === this.difficulty);
-      btn.addEventListener('click', () => {
-        this.difficulty = btn.dataset.difficulty as DifficultyId;
-        this.renderDifficultySelection();
-        void this.audio.start();
-        uiAudio.play('select', DIFFICULTY_ORDER.indexOf(this.difficulty));
-      });
-    });
-    document.getElementById('medal-rack')?.addEventListener('click', (event) => {
-      const card = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-medal-tier]') : null;
-      const tier = card?.dataset.medalTier as DifficultyId | undefined;
+    const medalRack = document.getElementById('medal-rack');
+    medalRack?.addEventListener('click', (event) => {
+      const card = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-difficulty], [data-medal-tier]') : null;
+      const tier = (card?.dataset.difficulty ?? card?.dataset.medalTier) as DifficultyId | undefined;
       if (!tier || !DIFFICULTY_ORDER.includes(tier)) return;
       this.difficulty = tier;
       this.renderDifficultySelection();
       void this.audio.start();
-      uiAudio.play('select', DIFFICULTY_ORDER.indexOf(tier));
+    });
+    medalRack?.addEventListener('keydown', (event) => {
+      const idx = DIFFICULTY_ORDER.indexOf(this.difficulty);
+      let nextIdx = -1;
+      if (event.key === 'ArrowRight') nextIdx = (idx + 1) % DIFFICULTY_ORDER.length;
+      else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + DIFFICULTY_ORDER.length) % DIFFICULTY_ORDER.length;
+      else if (event.key === 'Home') nextIdx = 0;
+      else if (event.key === 'End') nextIdx = DIFFICULTY_ORDER.length - 1;
+      if (nextIdx < 0) return;
+      event.preventDefault();
+      this.difficulty = DIFFICULTY_ORDER[nextIdx];
+      this.renderDifficultySelection();
+      medalRack.querySelector<HTMLElement>(`[data-difficulty="${this.difficulty}"]`)?.focus();
+      void this.audio.start();
+      uiAudio.play('select', nextIdx);
     });
     this.renderDifficultySelection();
-    const onResize = () => this.syncDifficultyIndicator();
-    window.addEventListener('resize', onResize, { passive: true });
-    this.cleanups.push(() => window.removeEventListener('resize', onResize));
   }
 
   private syncAudioToggleUi(muted: boolean): void {
@@ -273,10 +284,38 @@ export class EchoMazeGame {
     }
   }
 
-  private syncDifficultyIndicator(): void {
-    const grid = document.querySelector<HTMLElement>('.difficulty-grid');
-    const active = grid?.querySelector<HTMLElement>('[data-difficulty].active') ?? null;
-    syncSegmentedIndicator(grid, active);
+  private syncMedalDeck(state: MedalsState): void {
+    this.currentMedalsState = state;
+    renderMedalRack(document.getElementById('medal-rack'), state, this.difficulty);
+    renderMedalProgressSummary(document.getElementById('medal-progress-summary'), state);
+    this.renderStageBrief();
+  }
+
+  private renderStageBrief(): void {
+    const brief = document.getElementById('launch-stage-brief');
+    if (!brief) return;
+    const cfg = getActiveSettings().difficulties[this.difficulty];
+    const earned = this.currentMedalsState.best[this.difficulty] !== undefined;
+    brief.replaceChildren();
+
+    const identity = document.createElement('div');
+    identity.className = 'brief-identity';
+    const dot = document.createElement('span');
+    dot.className = `diff-dot tier-${this.difficulty}`;
+    dot.setAttribute('aria-hidden', 'true');
+    const name = document.createElement('strong');
+    name.className = 'brief-name';
+    name.textContent = cfg.label;
+    const specs = document.createElement('span');
+    specs.className = 'brief-specs mono';
+    specs.textContent = `${cfg.cols}×${cfg.rows} · ${cfg.hunters} 猎手 · 回声 ${cfg.pulseRange}m`;
+    identity.append(dot, name, specs);
+
+    const status = document.createElement('span');
+    status.className = `brief-medal-chip tier-${this.difficulty}${earned ? ' is-earned' : ' is-locked'}`;
+    status.textContent = earned ? `已解锁「${cfg.medal}」` : `通关解锁「${cfg.medal}」`;
+
+    brief.append(identity, status);
   }
 
   private emitState(): void {
@@ -284,16 +323,26 @@ export class EchoMazeGame {
   }
 
   private renderDifficultySelection(): void {
-    document.querySelectorAll<HTMLElement>('[data-difficulty]').forEach((element) => {
-      const selected = element.dataset.difficulty === this.difficulty;
+    const activeDifficulties = getActiveSettings().difficulties;
+    document.querySelectorAll<HTMLElement>('[data-difficulty], [data-medal-tier]').forEach((element) => {
+      const tier = (element.dataset.difficulty ?? element.dataset.medalTier) as DifficultyId | undefined;
+      const selected = tier === this.difficulty;
       element.classList.toggle('active', selected);
+      element.classList.toggle('is-selected', selected);
       element.setAttribute('aria-pressed', String(selected));
+      if (tier && activeDifficulties[tier]) {
+        const meta = element.querySelector<HTMLElement>('.diff-meta');
+        if (meta) meta.textContent = `${activeDifficulties[tier].cols}×${activeDifficulties[tier].rows}`;
+      }
     });
-    document.querySelectorAll<HTMLElement>('[data-medal-tier]').forEach((element) => {
-      element.classList.toggle('is-selected', element.dataset.medalTier === this.difficulty);
-    });
-    requestAnimationFrame(() => this.syncDifficultyIndicator());
-    renderPersonalSummary(document.getElementById('personal-summary'), this.competitionSnapshot, this.difficulty, loadMedals(), { showTime: false });
+    this.renderStageBrief();
+    renderPersonalSummary(
+      document.getElementById('personal-summary'),
+      this.competitionSnapshot,
+      this.difficulty,
+      this.currentMedalsState,
+      { showTime: false },
+    );
   }
 
   private setupEvents(canvas: HTMLCanvasElement): void {
@@ -642,8 +691,8 @@ export class EchoMazeGame {
         if (status) status.textContent = '关卡已就绪';
         if (this.state === 'menu') {
           this.audio.configureMedia(getActiveSettings().media);
+          this.syncMedalDeck(loadMedals());
           this.renderDifficultySelection();
-          renderMedalRack(document.getElementById('medal-rack'), loadMedals(), this.difficulty);
         }
         return true;
       } catch {
@@ -681,7 +730,6 @@ export class EchoMazeGame {
     this.resize();
     if (!this.rafId) this.rafId = requestAnimationFrame(this.loop);
     if (this.state === 'menu') {
-      requestAnimationFrame(() => this.syncDifficultyIndicator());
       if (!this.testMode) void this.refreshMenuBoard();
     }
     this.emitState();
@@ -729,9 +777,9 @@ export class EchoMazeGame {
     this.clearInput();
     this.hideAllScreens();
     document.getElementById('menu-screen')!.classList.remove('hidden');
+    this.syncMedalDeck(this.testMode ? this.currentMedalsState : loadMedals());
     this.renderDifficultySelection();
     if (!this.testMode) {
-      renderMedalRack(document.getElementById('medal-rack'), loadMedals(), this.difficulty);
       void this.refreshMenuBoard();
     }
     document.exitPointerLock();
@@ -944,7 +992,7 @@ export class EchoMazeGame {
       // Medal progress stays available offline. A local clear is never silently
       // fabricated into a cloud ranking or stored as a different attempt.
       if (!this.testMode) saveMedal(result.difficulty, result.timeMs / 1000);
-      renderMedalRack(document.getElementById('medal-rack'), loadMedals(), this.difficulty);
+      this.syncMedalDeck(this.testMode ? this.currentMedalsState : loadMedals());
       this.clearInput();
       if (!this.testMode) void this.reportVictory(result);
     }
@@ -1017,7 +1065,7 @@ export class EchoMazeGame {
     }
     setMedalPlayer(this.leaderboard.playerId);
     saveMedal(completed.difficulty, completed.timeMs / 1000);
-    renderMedalRack(document.getElementById('medal-rack'), loadMedals(), this.difficulty);
+    this.syncMedalDeck(loadMedals());
     status('正在提交真实单局 · ' + this.leaderboard.playerName);
     const submitted = await this.leaderboard.recordRun(completed);
     if (!submitted) {
@@ -1070,7 +1118,7 @@ export class EchoMazeGame {
       this.competitionSnapshot = null;
       setMedalPlayer(null);
       const cached = loadMedals();
-      renderMedalRack(document.getElementById('medal-rack'), cached, this.difficulty);
+      this.syncMedalDeck(cached);
       renderPersonalSummary(body, null, this.difficulty, cached, { showTime: false });
       if (status) status.textContent = '离线模式';
       return;
@@ -1091,7 +1139,7 @@ export class EchoMazeGame {
       }
       record = replaceCloudMedals(best);
     }
-    renderMedalRack(document.getElementById('medal-rack'), record, this.difficulty);
+    this.syncMedalDeck(record);
     renderPersonalSummary(body, snapshot, this.difficulty, record, { showTime: false });
     if (status) status.textContent = snapshot ? '云端已同步' : '显示本机缓存';
   }

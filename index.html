@@ -70,43 +70,29 @@
           <p class="hero-tagline">发出回声照亮黑暗，代价是惊动猎手。</p>
         </div>
 
-        <section class="launch-dock glass-card" aria-label="难度选择与开始游戏">
-          <div class="difficulty-grid" role="group" aria-label="选择游戏难度">
-            <button class="diff-btn" type="button" data-difficulty="tutorial" data-sfx="select" data-sfx-step="0">
-              <span class="diff-dot tier-tutorial" aria-hidden="true"></span>
-              <span class="diff-name">新手</span>
-              <span class="diff-meta mono">7×7</span>
-            </button>
-            <button class="diff-btn" type="button" data-difficulty="easy" data-sfx="select" data-sfx-step="1">
-              <span class="diff-dot tier-easy" aria-hidden="true"></span>
-              <span class="diff-name">简单</span>
-              <span class="diff-meta mono">13×13</span>
-            </button>
-            <button class="diff-btn" type="button" data-difficulty="normal" data-sfx="select" data-sfx-step="2">
-              <span class="diff-dot tier-normal" aria-hidden="true"></span>
-              <span class="diff-name">普通</span>
-              <span class="diff-meta mono">19×19</span>
-            </button>
-            <button class="diff-btn" type="button" data-difficulty="hard" data-sfx="select" data-sfx-step="3">
-              <span class="diff-dot tier-hard" aria-hidden="true"></span>
-              <span class="diff-name">困难</span>
-              <span class="diff-meta mono">25×25</span>
-            </button>
+        <section class="launch-dock glass-card" aria-label="难度选择、勋章进度与开始游戏">
+          <div class="deck-head">
+            <span class="deck-title">选择关卡 · 同步解锁对应勋章</span>
+            <div id="medal-progress-summary" class="medal-progress-summary mono" aria-live="polite"></div>
           </div>
 
-          <div class="launch-row">
+          <div class="stage-deck medal-rack" id="medal-rack" role="group" aria-label="选择游戏难度并查看对应勋章解锁状态"></div>
+
+          <div class="launch-bar">
+            <div class="launch-summary">
+              <div id="launch-stage-brief" class="launch-stage-brief" aria-live="polite"></div>
+              <div class="personal-inline" aria-label="当前难度个人纪录">
+                <div id="personal-summary" aria-live="polite"></div>
+                <span id="menu-board-status" class="board-micro mono" role="status">同步中…</span>
+              </div>
+            </div>
+
             <button id="start-game" class="btn-primary btn-launch" type="button" title="按所选难度随机生成新迷宫，每次开始都会更换地图">
               <span class="btn-launch-glow" aria-hidden="true"></span>
               <span>进入迷宫</span>
               <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11m-4.5-4.5L15.5 10 11 14.5" /></svg>
             </button>
-            <div class="personal-inline" aria-label="当前难度个人纪录">
-              <div id="personal-summary" aria-live="polite"></div>
-              <span id="menu-board-status" class="board-micro mono" role="status">同步中…</span>
-            </div>
           </div>
-
-          <div class="medal-rack" id="medal-rack" aria-label="各难度通关勋章"></div>
 
           <div class="controls-strip mono" aria-label="操作说明">
             <span><kbd>WASD</kbd> 移动</span>
@@ -161,10 +147,9 @@
         </div>
       </div>
 
-      <!-- Rotating minimap. Only shows cells the player has actually revealed. -->
-      <div class="minimap-frame glass-hud">
-        <canvas id="minimap" aria-label="旋转小地图：回声揭示墙体，持续标示终点旗帜、玩家、怪物与未拾取道具" aria-describedby="minimap-legend"></canvas>
-        <div class="minimap-label mono">RADAR</div>
+      <!-- Circular rotating minimap: full circle = max display range; edge indicators protrude cleanly. -->
+      <div class="minimap-frame">
+        <canvas id="minimap" aria-label="圆形旋转小地图：按最大探测范围缩放，边缘持续标示终点方位及一定范围内的道具方位" aria-describedby="minimap-legend"></canvas>
       </div>
 
       <div id="minimap-legend" class="glass-hud" aria-label="小地图图例">
@@ -174,7 +159,7 @@
         <span><svg class="legend-symbol legend-freeze" viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="3" width="8" height="8" /></svg>冰冻</span>
         <span><svg class="legend-symbol legend-speed" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2 12 11H2Z" /></svg>加速</span>
         <span><svg class="legend-symbol legend-phase" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1 13 7 7 13 1 7Z" /></svg>穿墙</span>
-        <small>远处标记靠边显示</small>
+        <small>边缘指示终点与周边道具方位</small>
       </div>
 
       <div id="active-items" class="items-row" aria-label="生效中的道具"></div>

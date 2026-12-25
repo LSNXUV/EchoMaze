@@ -26,8 +26,8 @@ export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
   scoreRules: {
     tutorial: { base: 1000, referenceSeconds: 60, timeBonusCap: 500, pickupValue: 50, echoCost: 20 },
     easy: { base: 2000, referenceSeconds: 180, timeBonusCap: 1000, pickupValue: 90, echoCost: 35 },
-    normal: { base: 3500, referenceSeconds: 420, timeBonusCap: 1750, pickupValue: 140, echoCost: 55 },
-    hard: { base: 5500, referenceSeconds: 780, timeBonusCap: 2750, pickupValue: 200, echoCost: 80 },
+    normal: { base: 3500, referenceSeconds: 300, timeBonusCap: 1750, pickupValue: 140, echoCost: 45 },
+    hard: { base: 5500, referenceSeconds: 480, timeBonusCap: 2750, pickupValue: 200, echoCost: 60 },
   },
 };
 export const freshDefaults = (): GameSettings => structuredClone(DEFAULT_SETTINGS);

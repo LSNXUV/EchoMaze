@@ -48,19 +48,31 @@ export function renderPersonalSummary(
   const level = snapshot?.personal.levels[selected];
   const strip = node('div', '', 'telemetry-strip');
 
-  const bestScore = level?.bestScore;
-  const scoreStat = node('div', '', 'telemetry-item');
-  scoreStat.append(node('span', `${DIFFICULTIES[selected].label}最高`, 'telemetry-label'));
-  const scoreVal = node('strong', bestScore == null ? '未通关' : formatNumber(bestScore), 'telemetry-val mono');
-  if (level?.scoreRank) scoreVal.append(node('em', rankText(level.scoreRank), 'rank-chip mono'));
-  scoreStat.append(scoreVal);
-  strip.append(scoreStat);
-
-  if (options.showTime !== false) {
+  if (snapshot) {
+    const bestScore = level?.bestScore;
+    const scoreStat = node('div', '', 'telemetry-item');
+    scoreStat.append(node('span', '本关最高', 'telemetry-label'));
+    const scoreVal = node('strong', bestScore == null ? '未通关' : formatNumber(bestScore), 'telemetry-val mono');
+    if (level?.scoreRank) scoreVal.append(node('em', rankText(level.scoreRank), 'rank-chip mono'));
+    scoreStat.append(scoreVal);
+    strip.append(scoreStat);
+  } else {
     const cachedTime = offlineRecord?.best[selected];
-    const time = level?.bestTimeMs ?? (cachedTime === undefined ? null : cachedTime * 1000);
+    const localStat = node('div', '', 'telemetry-item');
+    localStat.append(node('span', cachedTime === undefined ? '本机纪录' : '本机最快', 'telemetry-label'));
+    const localVal = node(
+      'strong',
+      cachedTime === undefined ? '未通关' : formatTimeMs(cachedTime * 1000),
+      'telemetry-val mono',
+    );
+    localStat.append(localVal);
+    strip.append(localStat);
+  }
+
+  if (options.showTime !== false && snapshot) {
+    const time = level?.bestTimeMs ?? null;
     const timeStat = node('div', '', 'telemetry-item');
-    timeStat.append(node('span', snapshot ? '最快用时' : '本机最快', 'telemetry-label'));
+    timeStat.append(node('span', '最快用时', 'telemetry-label'));
     const timeVal = node('strong', time === null ? '—' : formatTimeMs(time), 'telemetry-val mono');
     if (level?.timeRank) timeVal.append(node('em', rankText(level.timeRank), 'rank-chip mono'));
     timeStat.append(timeVal);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CELL, WALL_HEIGHT, WALL_THICKNESS } from './config';
 import { cellCentre, type Level } from './level';
-import { ECHO_MEMORY_SECONDS, visibilityAt, type RevealState } from './visibility';
+import { ECHO_MEMORY_SECONDS, type RevealState } from './visibility';
 import { acquireIndustrialTextures } from './industrial-textures';
 import { createIndustrialMaterial, type RevealedMaterial } from './industrial-material';
 
@@ -358,31 +358,30 @@ export function buildWorld(level: Level, maxAnisotropy = 16): WorldHandles {
       u.uEchoMemory.value = echo.memorySeconds ?? ECHO_MEMORY_SECONDS;
     }
 
-    const vis = visibilityAt(exitCentre.x, exitCentre.z, playerPos.x, playerPos.z, echo);
-    exitGroup.visible = vis > 0.01;
-    if (exitGroup.visible) {
-      const pulse = 0.5 + 0.5 * Math.sin(time * 2.8);
-      vortexMat.opacity = (0.042 + pulse * 0.038) * Math.min(1, vis * 1.4);
-      holoRingMat.opacity = (0.42 + pulse * 0.32) * Math.min(1, vis * 1.4);
+    // Like ItemPickup, the extraction gate remains self-illuminated in darkness:
+    // opaque maze walls still occlude it via the depth buffer and clip unrevealed
+    // wall fragments to exact #000000 via visibilityAt(), so no light leaks through.
+    const pulse = 0.5 + 0.5 * Math.sin(time * 2.8);
+    vortexMat.opacity = 0.042 + pulse * 0.038;
+    holoRingMat.opacity = 0.42 + pulse * 0.32;
 
-      // Rising extraction rings loop smoothly upward from floor platform to overhead emitter canopy
-      const cycleA = (time * 0.42) % 1;
-      const cycleB = (time * 0.42 + 0.5) % 1;
-      holoRingLow.position.y = 0.22 + cycleA * 2.38;
-      holoRingLow.scale.setScalar(1.06 - cycleA * 0.24);
-      holoRingHigh.position.y = 0.22 + cycleB * 2.38;
-      holoRingHigh.scale.setScalar(1.06 - cycleB * 0.24);
+    // Rising extraction rings loop smoothly upward from floor platform to overhead emitter canopy
+    const cycleA = (time * 0.42) % 1;
+    const cycleB = (time * 0.42 + 0.5) % 1;
+    holoRingLow.position.y = 0.22 + cycleA * 2.38;
+    holoRingLow.scale.setScalar(1.06 - cycleA * 0.24);
+    holoRingHigh.position.y = 0.22 + cycleB * 2.38;
+    holoRingHigh.scale.setScalar(1.06 - cycleB * 0.24);
 
-      if (beaconCrystal) {
-        beaconCrystal.rotation.y = time * 1.15;
-        beaconCrystal.position.y = Math.sin(time * 2.4) * 0.06;
-      }
-      for (const entry of gateEmissives) {
-        entry.mat.emissiveIntensity = entry.base * (0.88 + pulse * 0.28);
-      }
-      exitLight.intensity = (4.2 + pulse * 1.6) * Math.min(1, vis * 1.35);
-      exitRimLight.intensity = (3.0 + pulse * 0.8) * Math.min(1, vis * 1.35);
+    if (beaconCrystal) {
+      beaconCrystal.rotation.y = time * 1.15;
+      beaconCrystal.position.y = Math.sin(time * 2.4) * 0.06;
     }
+    for (const entry of gateEmissives) {
+      entry.mat.emissiveIntensity = entry.base * (0.88 + pulse * 0.28);
+    }
+    exitLight.intensity = 4.2 + pulse * 1.6;
+    exitRimLight.intensity = 3.0 + pulse * 0.8;
   };
 
   return {

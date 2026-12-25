@@ -173,7 +173,9 @@ async function mountRoute(route: RouteMatch, previous: RouteMatch | null): Promi
   const routeId: RouteId = route.id;
 
   if (previous && previous.id !== routeId) {
-    uiAudio.play(routeId === 'game' ? 'back' : 'navigate');
+    if (!uiAudio.recentlyPlayed(60)) {
+      uiAudio.play(routeId === 'game' ? 'back' : 'navigate');
+    }
     ambient?.emitWave(undefined, undefined, routeId === 'leaderboard');
   }
 
