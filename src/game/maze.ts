@@ -77,10 +77,178 @@ const NEIGHBOURS: ReadonlyArray<readonly [number, number]> = [
   [-1, 0],
 ];
 
+/** True if carving the wall between `a` and `b` would create an open 2x2 room (4 mutually open cells). */
+function wouldCreate2x2Open(maze: Maze, col: number, row: number, dir: 'e' | 's'): boolean {
+  if (dir === 'e') {
+    // Upper 2x2: (col, row-1), (col+1, row-1), (col, row), (col+1, row)
+    if (row > 0) {
+      const nw = getCell(maze, col, row - 1);
+      const ne = getCell(maze, col + 1, row - 1);
+      if (nw && ne && !nw.e && !nw.s && !ne.s) return true;
+    }
+    // Lower 2x2: (col, row), (col+1, row), (col, row+1), (col+1, row+1)
+    if (row < maze.rows - 1) {
+      const sw = getCell(maze, col, row + 1);
+      const a = getCell(maze, col, row);
+      const b = getCell(maze, col + 1, row);
+      if (sw && a && b && !a.s && !b.s && !sw.e) return true;
+    }
+    return false;
+  }
+  // dir === 's'
+  // Left 2x2: (col-1, row), (col, row), (col-1, row+1), (col, row+1)
+  if (col > 0) {
+    const nw = getCell(maze, col - 1, row);
+    const sw = getCell(maze, col - 1, row + 1);
+    if (nw && sw && !nw.e && !nw.s && !sw.e) return true;
+  }
+  // Right 2x2: (col, row), (col+1, row), (col, row+1), (col+1, row+1)
+  if (col < maze.cols - 1) {
+    const a = getCell(maze, col, row);
+    const ne = getCell(maze, col + 1, row);
+    const sw = getCell(maze, col, row + 1);
+    if (a && ne && sw && !a.e && !ne.s && !sw.e) return true;
+  }
+  return false;
+}
+
+function cellDegree(cell: Cell): number {
+  return (cell.n ? 0 : 1) + (cell.s ? 0 : 1) + (cell.e ? 0 : 1) + (cell.w ? 0 : 1);
+}
+
+let localStampBuf = new Uint32Array(512);
+let localStamp = 0;
+
+function nextLocalStamp(size: number): number {
+  if (localStampBuf.length < size) {
+    localStampBuf = new Uint32Array(size);
+    localStamp = 0;
+  }
+  localStamp = (localStamp + 1) >>> 0;
+  if (localStamp === 0) {
+    localStampBuf.fill(0);
+    localStamp = 1;
+  }
+  return localStamp;
+}
+
+/** Tiny bounded BFS: returns true if `targetIdx` is reachable from `startIdx` within `maxSteps`. */
+function isWithinSteps(maze: Maze, startIdx: number, targetIdx: number, maxSteps: number): boolean {
+  if (startIdx === targetIdx) return true;
+  const { cols, rows, cells } = maze;
+  const total = cols * rows;
+  ensureBfsBuffers(total);
+  const stamp = nextLocalStamp(total);
+  localStampBuf[startIdx] = stamp;
+  bfsQueueBuf[0] = startIdx;
+  bfsDistBuf[0] = 0;
+  let head = 0;
+  let tail = 1;
+
+  while (head < tail) {
+    const idx = bfsQueueBuf[head];
+    const d = bfsDistBuf[head];
+    head += 1;
+    if (d >= maxSteps) continue;
+    const nd = d + 1;
+    const cell = cells[idx];
+
+    if (!cell.n && cell.row > 0) {
+      const nIdx = idx - cols;
+      if (nIdx === targetIdx) return true;
+      if (localStampBuf[nIdx] !== stamp) {
+        localStampBuf[nIdx] = stamp;
+        bfsQueueBuf[tail] = nIdx;
+        bfsDistBuf[tail] = nd;
+        tail += 1;
+      }
+    }
+    if (!cell.s && cell.row < rows - 1) {
+      const sIdx = idx + cols;
+      if (sIdx === targetIdx) return true;
+      if (localStampBuf[sIdx] !== stamp) {
+        localStampBuf[sIdx] = stamp;
+        bfsQueueBuf[tail] = sIdx;
+        bfsDistBuf[tail] = nd;
+        tail += 1;
+      }
+    }
+    if (!cell.e && cell.col < cols - 1) {
+      const eIdx = idx + 1;
+      if (eIdx === targetIdx) return true;
+      if (localStampBuf[eIdx] !== stamp) {
+        localStampBuf[eIdx] = stamp;
+        bfsQueueBuf[tail] = eIdx;
+        bfsDistBuf[tail] = nd;
+        tail += 1;
+      }
+    }
+    if (!cell.w && cell.col > 0) {
+      const wIdx = idx - 1;
+      if (wIdx === targetIdx) return true;
+      if (localStampBuf[wIdx] !== stamp) {
+        localStampBuf[wIdx] = stamp;
+        bfsQueueBuf[tail] = wIdx;
+        bfsDistBuf[tail] = nd;
+        tail += 1;
+      }
+    }
+  }
+  return false;
+}
+
+/** Measure how many unbranched corridor cells lie between a dead-end tip and its nearest junction. */
+function deadEndCorridorLength(maze: Maze, tipIdx: number): { length: number; penultIdx: number } {
+  const { cols, rows, cells } = maze;
+  let cur = tipIdx;
+  let prev = -1;
+  let length = 0;
+  let penultIdx = tipIdx;
+
+  while (length < cols * rows) {
+    const cell = cells[cur];
+    const deg = cellDegree(cell);
+    if (length > 0 && deg !== 2) break;
+    length += 1;
+    let next = -1;
+    if (!cell.n && cell.row > 0 && cur - cols !== prev) next = cur - cols;
+    else if (!cell.s && cell.row < rows - 1 && cur + cols !== prev) next = cur + cols;
+    else if (!cell.e && cell.col < cols - 1 && cur + 1 !== prev) next = cur + 1;
+    else if (!cell.w && cell.col > 0 && cur - 1 !== prev) next = cur - 1;
+    if (next === -1) break;
+    if (length === 1) penultIdx = next;
+    prev = cur;
+    cur = next;
+  }
+
+  return { length, penultIdx };
+}
+
+interface InteriorWall {
+  col: number;
+  row: number;
+  dir: 'e' | 's';
+  aIdx: number;
+  bIdx: number;
+}
+
+function isWallSolid(maze: Maze, wall: InteriorWall): boolean {
+  const cell = maze.cells[wall.aIdx];
+  return wall.dir === 'e' ? cell.e : cell.s;
+}
+
+function carveWall(maze: Maze, wall: InteriorWall): void {
+  if (wall.dir === 'e') {
+    carveBetween(maze, { col: wall.col, row: wall.row }, { col: wall.col + 1, row: wall.row });
+  } else {
+    carveBetween(maze, { col: wall.col, row: wall.row }, { col: wall.col, row: wall.row + 1 });
+  }
+}
+
 /**
- * Recursive-backtracker carve, then knock out extra interior walls to create
- * loops. Loops matter for this game: a perfect maze is a single path, which
- * removes the "which way did I come from" tension the echo mechanic depends on.
+ * Recursive-backtracker carve, then selectively knock out extra interior walls
+ * to create meaningful tactical loops while avoiding empty 2x2 rooms and
+ * excessively deep single-exit dead-end traps.
  */
 export function generateMaze(cols: number, rows: number, rng: () => number, loopChance: number): Maze {
   const maze: Maze = { cols, rows, cells: createCells(cols, rows), seed: 0 };
@@ -113,17 +281,117 @@ export function generateMaze(cols: number, rows: number, rng: () => number, loop
     stack.push(pick);
   }
 
-  // Extra openings turn corridors into real junctions.
-  for (const cell of maze.cells) {
-    if (cell.col < cols - 1 && cell.e) {
-      if (rng() < loopChance) {
-        carveBetween(maze, { col: cell.col, row: cell.row }, { col: cell.col + 1, row: cell.row });
+  // Collect all remaining solid interior walls and draw an exact loop-count budget.
+  const solidWalls: InteriorWall[] = [];
+  let targetLoops = 0;
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const idx = row * cols + col;
+      const cell = maze.cells[idx];
+      if (col < cols - 1 && cell.e) {
+        solidWalls.push({ col, row, dir: 'e', aIdx: idx, bIdx: idx + 1 });
+        if (rng() < loopChance) targetLoops += 1;
+      }
+      if (row < rows - 1 && cell.s) {
+        solidWalls.push({ col, row, dir: 's', aIdx: idx, bIdx: idx + cols });
+        if (rng() < loopChance) targetLoops += 1;
       }
     }
-    if (cell.row < rows - 1 && cell.s) {
-      if (rng() < loopChance) {
-        carveBetween(maze, { col: cell.col, row: cell.row }, { col: cell.col, row: cell.row + 1 });
-      }
+  }
+
+  if (targetLoops <= 0 || solidWalls.length === 0) {
+    return maze;
+  }
+
+  // Deterministic Fisher-Yates shuffle of candidate walls.
+  for (let i = solidWalls.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = solidWalls[i];
+    solidWalls[i] = solidWalls[j];
+    solidWalls[j] = tmp;
+  }
+
+  let carved = 0;
+
+  // Pass 1: Relieve deep single-exit dead-end pockets (corridor length >= 3) into real loops,
+  // while leaving crisp 1-2 cell alcoves intact for risk/reward item placements.
+  const deepTrapBudget = Math.ceil(targetLoops * 0.45);
+  const deepTips: Array<{ idx: number; penultIdx: number; length: number; tie: number }> = [];
+  for (let idx = 0; idx < maze.cells.length; idx += 1) {
+    if (cellDegree(maze.cells[idx]) !== 1) continue;
+    const info = deadEndCorridorLength(maze, idx);
+    if (info.length >= 3) {
+      deepTips.push({ idx, penultIdx: info.penultIdx, length: info.length, tie: rng() });
+    }
+  }
+  deepTips.sort((a, b) => (b.length - a.length) || (a.tie - b.tie));
+
+  const tryOpenAdjacentWall = (cellIdx: number, minLoopSteps: number): boolean => {
+    const cell = maze.cells[cellIdx];
+    const dirs: Array<{ col: number; row: number; dir: 'e' | 's'; otherIdx: number }> = [];
+    if (cell.e && cell.col < cols - 1) dirs.push({ col: cell.col, row: cell.row, dir: 'e', otherIdx: cellIdx + 1 });
+    if (cell.w && cell.col > 0) dirs.push({ col: cell.col - 1, row: cell.row, dir: 'e', otherIdx: cellIdx - 1 });
+    if (cell.s && cell.row < rows - 1) dirs.push({ col: cell.col, row: cell.row, dir: 's', otherIdx: cellIdx + cols });
+    if (cell.n && cell.row > 0) dirs.push({ col: cell.col, row: cell.row - 1, dir: 's', otherIdx: cellIdx - cols });
+    // Shuffle candidate directions for this tip.
+    for (let i = dirs.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = dirs[i];
+      dirs[i] = dirs[j];
+      dirs[j] = tmp;
+    }
+    for (const cand of dirs) {
+      if (wouldCreate2x2Open(maze, cand.col, cand.row, cand.dir)) continue;
+      if (minLoopSteps > 0 && isWithinSteps(maze, cellIdx, cand.otherIdx, minLoopSteps)) continue;
+      carveWall(maze, { col: cand.col, row: cand.row, dir: cand.dir, aIdx: cellIdx, bIdx: cand.otherIdx });
+      return true;
+    }
+    return false;
+  };
+
+  for (const tip of deepTips) {
+    if (carved >= deepTrapBudget || carved >= targetLoops) break;
+    if (cellDegree(maze.cells[tip.idx]) !== 1) continue;
+    if (tryOpenAdjacentWall(tip.idx, 4) || tryOpenAdjacentWall(tip.penultIdx, 4)) {
+      carved += 1;
+    }
+  }
+
+  // Pass 2: Prioritize long tactical bypass loops (endpoints >= 6 steps apart, no 2x2 voids).
+  for (let i = 0; i < solidWalls.length && carved < targetLoops; i += 1) {
+    const w = solidWalls[i];
+    if (!isWallSolid(maze, w)) continue;
+    if (wouldCreate2x2Open(maze, w.col, w.row, w.dir)) continue;
+    if (isWithinSteps(maze, w.aIdx, w.bIdx, 5)) continue;
+    carveWall(maze, w);
+    carved += 1;
+  }
+
+  // Pass 3: Medium tactical loops (endpoints >= 4 steps apart, no 2x2 voids).
+  for (let i = 0; i < solidWalls.length && carved < targetLoops; i += 1) {
+    const w = solidWalls[i];
+    if (!isWallSolid(maze, w)) continue;
+    if (wouldCreate2x2Open(maze, w.col, w.row, w.dir)) continue;
+    if (isWithinSteps(maze, w.aIdx, w.bIdx, 3)) continue;
+    carveWall(maze, w);
+    carved += 1;
+  }
+
+  // Pass 4: Fallback for high admin loopChance — avoid 2x2 voids first; only break 2x2
+  // walls when admin explicitly configures an ultra-open maze (loopChance > 0.35).
+  for (let i = 0; i < solidWalls.length && carved < targetLoops; i += 1) {
+    const w = solidWalls[i];
+    if (!isWallSolid(maze, w)) continue;
+    if (wouldCreate2x2Open(maze, w.col, w.row, w.dir)) continue;
+    carveWall(maze, w);
+    carved += 1;
+  }
+  if (loopChance > 0.35) {
+    for (let i = 0; i < solidWalls.length && carved < targetLoops; i += 1) {
+      const w = solidWalls[i];
+      if (!isWallSolid(maze, w)) continue;
+      carveWall(maze, w);
+      carved += 1;
     }
   }
 
@@ -299,4 +567,260 @@ export function isBlocked(maze: Maze, from: GridPoint, to: GridPoint): boolean {
   if (dr === 1) return cell.s;
   if (dr === -1) return cell.n;
   return true;
+}
+
+/** Immediate open neighbor cells of `point`. */
+export function openNeighbors(maze: Maze, point: GridPoint): GridPoint[] {
+  const cell = getCell(maze, point.col, point.row);
+  if (!cell) return [];
+  const result: GridPoint[] = [];
+  if (!cell.n && point.row > 0) result.push({ col: point.col, row: point.row - 1 });
+  if (!cell.s && point.row < maze.rows - 1) result.push({ col: point.col, row: point.row + 1 });
+  if (!cell.e && point.col < maze.cols - 1) result.push({ col: point.col + 1, row: point.row });
+  if (!cell.w && point.col > 0) result.push({ col: point.col - 1, row: point.row });
+  return result;
+}
+
+/** Number of straight open corridor steps visible from `start` looking along `dir`. */
+export function corridorSightLength(maze: Maze, start: GridPoint, dir: 'n' | 's' | 'e' | 'w'): number {
+  let col = start.col;
+  let row = start.row;
+  let steps = 0;
+  const dc = dir === 'e' ? 1 : dir === 'w' ? -1 : 0;
+  const dr = dir === 's' ? 1 : dir === 'n' ? -1 : 0;
+  while (true) {
+    const cell = getCell(maze, col, row);
+    if (!cell || cell[dir]) break;
+    col += dc;
+    row += dr;
+    if (col < 0 || row < 0 || col >= maze.cols || row >= maze.rows) break;
+    steps += 1;
+  }
+  return steps;
+}
+
+export interface MazeTopology {
+  /** Number of open exits per cell (0..4). */
+  degree: Uint8Array;
+  /** Number of open non-bridge exits per cell (edges that lie on a true cycle). */
+  nonBridgeDegree: Uint8Array;
+  /** 2-edge-connected component id per cell. */
+  compId: Int32Array;
+  /** Cell count of each 2-edge-connected component. */
+  compSize: Int32Array;
+  /** Component id of the largest 2-edge-connected core. */
+  largestCoreId: number;
+  /** Cell count of the largest 2-edge-connected core. */
+  largestCoreSize: number;
+}
+
+const BIT_N = 1;
+const BIT_S = 2;
+const BIT_E = 4;
+const BIT_W = 8;
+
+/**
+ * Iterative O(V + E) Tarjan bridge analysis & 2-edge-connected component decomposition.
+ * Cells inside the largest core with `nonBridgeDegree >= 2` mathematically guarantee
+ * at least 2 edge-disjoint escape routes into the main maze (never a dead-end trap).
+ */
+export function analyzeMazeTopology(maze: Maze): MazeTopology {
+  const { cols, rows, cells } = maze;
+  const total = cols * rows;
+  const tin = new Int32Array(total);
+  const low = new Int32Array(total);
+  const bridgeMask = new Uint8Array(total);
+  const stackNode = new Int32Array(total);
+  const stackParent = new Int32Array(total);
+  const stackDir = new Int8Array(total);
+
+  let timer = 0;
+
+  for (let root = 0; root < total; root += 1) {
+    if (tin[root] !== 0) continue;
+    let sp = 0;
+    stackNode[0] = root;
+    stackParent[0] = -1;
+    stackDir[0] = 0;
+    tin[root] = low[root] = ++timer;
+
+    while (sp >= 0) {
+      const u = stackNode[sp];
+      const parent = stackParent[sp];
+      const dir = stackDir[sp];
+      if (dir >= 4) {
+        sp -= 1;
+        if (parent !== -1) {
+          if (low[u] < low[parent]) low[parent] = low[u];
+          if (low[u] > tin[parent]) {
+            const diff = u - parent;
+            if (diff === -cols) {
+              bridgeMask[parent] |= BIT_N;
+              bridgeMask[u] |= BIT_S;
+            } else if (diff === cols) {
+              bridgeMask[parent] |= BIT_S;
+              bridgeMask[u] |= BIT_N;
+            } else if (diff === 1) {
+              bridgeMask[parent] |= BIT_E;
+              bridgeMask[u] |= BIT_W;
+            } else if (diff === -1) {
+              bridgeMask[parent] |= BIT_W;
+              bridgeMask[u] |= BIT_E;
+            }
+          }
+        }
+        continue;
+      }
+
+      stackDir[sp] = dir + 1;
+      const cell = cells[u];
+      let v = -1;
+      if (dir === 0 && !cell.n && cell.row > 0) v = u - cols;
+      else if (dir === 1 && !cell.s && cell.row < rows - 1) v = u + cols;
+      else if (dir === 2 && !cell.e && cell.col < cols - 1) v = u + 1;
+      else if (dir === 3 && !cell.w && cell.col > 0) v = u - 1;
+
+      if (v === -1 || v === parent) continue;
+      if (tin[v] === 0) {
+        tin[v] = low[v] = ++timer;
+        sp += 1;
+        stackNode[sp] = v;
+        stackParent[sp] = u;
+        stackDir[sp] = 0;
+      } else if (tin[v] < low[u]) {
+        low[u] = tin[v];
+      }
+    }
+  }
+
+  const degree = new Uint8Array(total);
+  const nonBridgeDegree = new Uint8Array(total);
+  for (let i = 0; i < total; i += 1) {
+    const cell = cells[i];
+    const b = bridgeMask[i];
+    let deg = 0;
+    let nonBridge = 0;
+    if (!cell.n && cell.row > 0) { deg += 1; if ((b & BIT_N) === 0) nonBridge += 1; }
+    if (!cell.s && cell.row < rows - 1) { deg += 1; if ((b & BIT_S) === 0) nonBridge += 1; }
+    if (!cell.e && cell.col < cols - 1) { deg += 1; if ((b & BIT_E) === 0) nonBridge += 1; }
+    if (!cell.w && cell.col > 0) { deg += 1; if ((b & BIT_W) === 0) nonBridge += 1; }
+    degree[i] = deg;
+    nonBridgeDegree[i] = nonBridge;
+  }
+
+  const compId = new Int32Array(total).fill(-1);
+  const compSizes: number[] = [];
+  ensureBfsBuffers(total);
+  let largestCoreId = 0;
+  let largestCoreSize = 0;
+
+  for (let i = 0; i < total; i += 1) {
+    if (compId[i] !== -1) continue;
+    const id = compSizes.length;
+    compId[i] = id;
+    let head = 0;
+    let tail = 0;
+    bfsQueueBuf[tail++] = i;
+    while (head < tail) {
+      const u = bfsQueueBuf[head++];
+      const cell = cells[u];
+      const b = bridgeMask[u];
+      if (!cell.n && cell.row > 0 && (b & BIT_N) === 0 && compId[u - cols] === -1) {
+        compId[u - cols] = id;
+        bfsQueueBuf[tail++] = u - cols;
+      }
+      if (!cell.s && cell.row < rows - 1 && (b & BIT_S) === 0 && compId[u + cols] === -1) {
+        compId[u + cols] = id;
+        bfsQueueBuf[tail++] = u + cols;
+      }
+      if (!cell.e && cell.col < cols - 1 && (b & BIT_E) === 0 && compId[u + 1] === -1) {
+        compId[u + 1] = id;
+        bfsQueueBuf[tail++] = u + 1;
+      }
+      if (!cell.w && cell.col > 0 && (b & BIT_W) === 0 && compId[u - 1] === -1) {
+        compId[u - 1] = id;
+        bfsQueueBuf[tail++] = u - 1;
+      }
+    }
+    compSizes.push(tail);
+    if (tail > largestCoreSize) {
+      largestCoreSize = tail;
+      largestCoreId = id;
+    }
+  }
+
+  return {
+    degree,
+    nonBridgeDegree,
+    compId,
+    compSize: Int32Array.from(compSizes),
+    largestCoreId,
+    largestCoreSize,
+  };
+}
+
+/**
+ * Fast allocation-free BFS checking reachability from `origin` while treating any cell
+ * with `blocked[idx] !== 0` as impassable. Optionally reports whether `target` was reached.
+ */
+export function reachableAvoiding(
+  maze: Maze,
+  origin: GridPoint,
+  target: GridPoint | null,
+  blocked: Uint8Array,
+): { count: number; reachedTarget: boolean } {
+  const { cols, rows, cells } = maze;
+  const total = cols * rows;
+  const startIdx = origin.row * cols + origin.col;
+  const targetIdx = target ? target.row * cols + target.col : -1;
+  if (startIdx < 0 || startIdx >= total || blocked[startIdx]) {
+    return { count: 0, reachedTarget: false };
+  }
+
+  ensureBfsBuffers(total);
+  const stamp = nextLocalStamp(total);
+  localStampBuf[startIdx] = stamp;
+  let head = 0;
+  let tail = 0;
+  bfsQueueBuf[tail++] = startIdx;
+  let reachedTarget = startIdx === targetIdx;
+
+  while (head < tail) {
+    const u = bfsQueueBuf[head++];
+    const cell = cells[u];
+    if (!cell.n && cell.row > 0) {
+      const v = u - cols;
+      if (!blocked[v] && localStampBuf[v] !== stamp) {
+        localStampBuf[v] = stamp;
+        if (v === targetIdx) reachedTarget = true;
+        bfsQueueBuf[tail++] = v;
+      }
+    }
+    if (!cell.s && cell.row < rows - 1) {
+      const v = u + cols;
+      if (!blocked[v] && localStampBuf[v] !== stamp) {
+        localStampBuf[v] = stamp;
+        if (v === targetIdx) reachedTarget = true;
+        bfsQueueBuf[tail++] = v;
+      }
+    }
+    if (!cell.e && cell.col < cols - 1) {
+      const v = u + 1;
+      if (!blocked[v] && localStampBuf[v] !== stamp) {
+        localStampBuf[v] = stamp;
+        if (v === targetIdx) reachedTarget = true;
+        bfsQueueBuf[tail++] = v;
+      }
+    }
+    if (!cell.w && cell.col > 0) {
+      const v = u - 1;
+      if (!blocked[v] && localStampBuf[v] !== stamp) {
+        localStampBuf[v] = stamp;
+        if (v === targetIdx) reachedTarget = true;
+        bfsQueueBuf[tail++] = v;
+      }
+    }
+  }
+
+  return { count: tail, reachedTarget };
 }

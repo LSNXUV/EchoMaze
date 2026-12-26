@@ -11,6 +11,15 @@ export class EchoSystem {
   private cooldown = 2.4;
   private cooldownRemaining = 0;
   private memorySeconds = ECHO_MEMORY_SECONDS;
+  private readonly snapshot: RevealState = {
+    originX: 0,
+    originZ: 0,
+    elapsed: -1,
+    range: 30,
+    radius: 0,
+    active: false,
+    memorySeconds: ECHO_MEMORY_SECONDS,
+  };
 
   configure(range: number, cooldown: number, fade: number): void {
     this.range = range; this.cooldown = cooldown;
@@ -26,11 +35,15 @@ export class EchoSystem {
     return this.cooldown <= 0 ? 1 : 1 - Math.min(1, this.cooldownRemaining / this.cooldown);
   }
   get state(): RevealState {
-    return {
-      originX: this.origin.x, originZ: this.origin.z,
-      elapsed: this.elapsed, range: this.range,
-      radius: this.radius, active: this.active, memorySeconds: this.memorySeconds,
-    };
+    const s = this.snapshot;
+    s.originX = this.origin.x;
+    s.originZ = this.origin.z;
+    s.elapsed = this.elapsed;
+    s.range = this.range;
+    s.radius = this.radius;
+    s.active = this.active;
+    s.memorySeconds = this.memorySeconds;
+    return s;
   }
   pulse(x: number, z: number): boolean {
     if (!this.ready) return false;

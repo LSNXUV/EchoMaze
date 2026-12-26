@@ -306,9 +306,15 @@
         <p class="modal-desc">迷宫与猎手已冻结在原地，随时返回继续探索。</p>
         <div class="modal-actions">
           <button id="resume" class="btn-primary" type="button">继续探索</button>
-          <button id="audio-toggle" class="btn-secondary" type="button" aria-pressed="false">声音开启 · M</button>
+          <button id="restart-from-pause" class="btn-secondary" type="button" title="保持当前难度，重新随机生成迷宫、怪物与道具">重新挑战</button>
           <button id="menu-from-pause" class="btn-ghost" type="button">返回主菜单</button>
         </div>
+      </div>
+      <div id="pause-audio-hint" class="pause-audio-hint" role="status" aria-live="polite" data-muted="false">
+        <span class="pause-audio-dot" aria-hidden="true"></span>
+        <span id="pause-audio-text">声音已开启</span>
+        <span class="pause-audio-sep" aria-hidden="true">·</span>
+        <span class="pause-audio-key">按 <kbd class="mono">M</kbd> <span id="pause-audio-action">静音</span></span>
       </div>
     </div>
 

@@ -52,8 +52,17 @@ export class SynthAudio {
   private bedSources: AudioBufferSourceNode[] = [];
   private bedGains: { dark: GainNode; cavern: GainNode; tension: GainNode } | null = null;
 
-  private droneNodes: Array<{ osc: OscillatorNode; gain: GainNode; filter: BiquadFilterNode }> = [];
-  private hunterVoices: Array<{ osc: OscillatorNode; gain: GainNode; filter: BiquadFilterNode }> = [];
+  private hunterVoices: Array<{
+    osc: OscillatorNode;
+    gain: GainNode;
+    filter: BiquadFilterNode;
+    lastGain: number;
+    lastFilter: number;
+    lastFreq: number;
+  }> = [];
+  private readonly topProximities = new Float64Array(4);
+  private lastDanger = -1;
+  private lastDuckTarget = -1;
 
   private heartbeatTimer = 0;
   private readonly loadingErrors: string[] = [];
@@ -195,6 +204,7 @@ export class SynthAudio {
     this.bedSources = [];
     if (this.bedGains) Object.values(this.bedGains).forEach(gain => gain.disconnect());
     this.bedGains = null;
+    this.lastDanger = -1;
   }
 
   setMusicEnabled(enabled: boolean): void {
@@ -209,8 +219,10 @@ export class SynthAudio {
     const beds = this.bedGains;
     const ctx = this.ctx;
     if (!beds || !ctx) return;
-    const t = ctx.currentTime;
     const d = Math.max(0, Math.min(1, danger));
+    if (Math.abs(d - this.lastDanger) < 0.002) return;
+    this.lastDanger = d;
+    const t = ctx.currentTime;
 
     // The environment is the continuous bed, not a proximity-only cue. Leave
     // it audible at d=0; the drone supports it rather than masking it. Danger
@@ -318,7 +330,7 @@ export class SynthAudio {
 
       osc.connect(filter).connect(gain).connect(music);
       osc.start();
-      this.hunterVoices.push({ osc, gain, filter });
+      this.hunterVoices.push({ osc, gain, filter, lastGain: -1, lastFilter: -1, lastFreq: -1 });
     }
   }
 
@@ -327,18 +339,42 @@ export class SynthAudio {
     if (!ctx) return;
     const t = ctx.currentTime;
 
-    this.hunterVoices.forEach((voice, index) => {
-      const prox = Math.max(0, Math.min(1, proximities[index] ?? 0));
+    // Route the top-N closest hunters into the 4 voice slots so 5+ hunters (Hard / custom configs)
+    // never leave a nearby hunter silent just because its index >= 4.
+    const voiceCount = this.hunterVoices.length;
+    const top = this.topProximities;
+    top.fill(0);
+    for (let i = 0; i < proximities.length; i += 1) {
+      const p = Math.max(0, Math.min(1, proximities[i] ?? 0));
+      if (p <= top[voiceCount - 1]) continue;
+      let slot = voiceCount - 1;
+      while (slot > 0 && p > top[slot - 1]) {
+        top[slot] = top[slot - 1];
+        slot -= 1;
+      }
+      top[slot] = p;
+    }
+
+    for (let index = 0; index < voiceCount; index += 1) {
+      const voice = this.hunterVoices[index];
+      const prox = top[index];
       // Frozen hunters drop to a thin, high, glassy whine — audibly harmless.
-      const target = frozen ? 0.02 + prox * 0.04 : 0.02 + prox * 0.3;
-      voice.gain.gain.setTargetAtTime(target, t, 0.12);
-      voice.filter.frequency.setTargetAtTime(frozen ? 2200 : 200 + prox * 900, t, 0.2);
-      voice.osc.frequency.setTargetAtTime(
-        frozen ? (110 + index * 14) * 2 : (55 + index * 9) * (1 + prox * 0.45),
-        t,
-        0.25,
-      );
-    });
+      const targetGain = frozen ? 0.02 + prox * 0.04 : 0.02 + prox * 0.3;
+      const targetFilter = frozen ? 2200 : 200 + prox * 900;
+      const targetFreq = frozen ? (110 + index * 14) * 2 : (55 + index * 9) * (1 + prox * 0.45);
+      if (Math.abs(targetGain - voice.lastGain) >= 0.001) {
+        voice.lastGain = targetGain;
+        voice.gain.gain.setTargetAtTime(targetGain, t, 0.12);
+      }
+      if (Math.abs(targetFilter - voice.lastFilter) >= 1) {
+        voice.lastFilter = targetFilter;
+        voice.filter.frequency.setTargetAtTime(targetFilter, t, 0.2);
+      }
+      if (Math.abs(targetFreq - voice.lastFreq) >= 0.15) {
+        voice.lastFreq = targetFreq;
+        voice.osc.frequency.setTargetAtTime(targetFreq, t, 0.25);
+      }
+    }
   }
 
   updateHeartbeat(delta: number, intensity: number): void {
@@ -373,6 +409,7 @@ export class SynthAudio {
     gain.gain.exponentialRampToValueAtTime(0.0006, t + 0.22);
 
     osc.connect(gain).connect(sfx);
+    osc.addEventListener('ended', () => { osc.disconnect(); gain.disconnect(); }, { once: true });
     osc.start(t);
     osc.stop(t + 0.25);
   }
@@ -593,6 +630,7 @@ export class SynthAudio {
     gain.gain.setValueAtTime(0.26 * strength, t);
     gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.22);
     osc.connect(gain).connect(this.sfxGain!);
+    osc.addEventListener('ended', () => { osc.disconnect(); gain.disconnect(); }, { once: true });
     osc.start(t);
     osc.stop(t + 0.25);
   }
@@ -624,6 +662,7 @@ export class SynthAudio {
     gain.gain.setValueAtTime(0.055 + speedFactor * 0.05, t);
     gain.gain.exponentialRampToValueAtTime(0.0004, t + 0.09);
     noise.connect(filter).connect(gain).connect(this.sfxGain!);
+    noise.addEventListener('ended', () => { noise.disconnect(); filter.disconnect(); gain.disconnect(); }, { once: true });
     noise.start(t);
     noise.stop(t + 0.1);
   }
@@ -643,9 +682,14 @@ export class SynthAudio {
     const ctx = this.ctx;
     if (!ctx) return;
     this.hunterVoices.forEach((voice) => {
+      voice.lastGain = -1;
+      voice.lastFilter = -1;
+      voice.lastFreq = -1;
       voice.gain.gain.cancelScheduledValues(ctx.currentTime);
       voice.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
     });
+    this.lastDanger = -1;
+    this.lastDuckTarget = -1;
     this.setDanger(0);
     this.duck(1);
   }
@@ -687,6 +731,7 @@ export class SynthAudio {
       osc.connect(gain);
       gain.connect(this.sfxGain!);
       if (this.reverb) gain.connect(this.reverb);
+      osc.addEventListener('ended', () => { osc.disconnect(); gain.disconnect(); }, { once: true });
       osc.start(start);
       osc.stop(start + 1.0);
     });
@@ -721,6 +766,7 @@ export class SynthAudio {
     gain.gain.setValueAtTime(0.14, t);
     gain.gain.exponentialRampToValueAtTime(0.0005, t + 0.45);
     osc.connect(filter).connect(gain).connect(this.sfxGain!);
+    osc.addEventListener('ended', () => { osc.disconnect(); filter.disconnect(); gain.disconnect(); }, { once: true });
     osc.start(t);
     osc.stop(t + 0.5);
   }
@@ -734,6 +780,8 @@ export class SynthAudio {
     const music = this.musicGain;
     if (!ctx || !music) return;
     const target = this.musicEnabled ? 0.45 * Math.max(0.2, Math.min(1, amount)) : 0;
+    if (Math.abs(target - this.lastDuckTarget) < 0.001) return;
+    this.lastDuckTarget = target;
     music.gain.setTargetAtTime(target, ctx.currentTime, 0.15);
   }
 
@@ -788,14 +836,6 @@ export class SynthAudio {
       }
     });
     this.hunterVoices = [];
-    this.droneNodes.forEach((v) => {
-      try {
-        v.osc.stop();
-      } catch {
-        // Already stopped.
-      }
-    });
-    this.droneNodes = [];
     this.cueBuffers.clear();
     void this.ctx?.close();
     this.started = false;

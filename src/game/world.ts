@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CELL, WALL_HEIGHT, WALL_THICKNESS } from './config';
 import { cellCentre, type Level } from './level';
+import { minWallDistanceSq } from './walls';
 import { ECHO_MEMORY_SECONDS, type RevealState } from './visibility';
 import { acquireIndustrialTextures } from './industrial-textures';
 import { createIndustrialMaterial, type RevealedMaterial } from './industrial-material';
@@ -56,54 +57,23 @@ function loadExitGateTemplate(): Promise<THREE.Object3D> {
 
 function createContactMap(level: Level): THREE.DataTexture {
   // Static wall-distance contact shading: deterministic, no screen-space pass.
+  // Uses the precomputed wall spatial grid so each texel only checks local wall cells (~40x faster).
   const width = level.cols * 8;
   const height = level.rows * 8;
   const data = new Uint8Array(width * height * 4);
-  const halfT = WALL_THICKNESS / 2;
   const worldW = level.cols * CELL;
   const worldH = level.rows * CELL;
   const halfW = worldW * 0.5;
   const halfH = worldH * 0.5;
   const segments = level.wallSegments;
-  const segCount = segments.length;
-  // Pre-unpack segments into flat typed arrays and skip distant segments (at d >= 1.6m
-  // exp(-d * 3.6) < 0.003, which rounds identically to 255).
-  const maxD = 1.6;
-  const maxD2 = maxD * maxD;
-  const ax = new Float32Array(segCount);
-  const bx = new Float32Array(segCount);
-  const az = new Float32Array(segCount);
-  const bz = new Float32Array(segCount);
-  for (let i = 0; i < segCount; i += 1) {
-    const s = segments[i];
-    if (s.axis === 'x') {
-      ax[i] = s.start;
-      bx[i] = s.end;
-      az[i] = s.fixed - halfT;
-      bz[i] = s.fixed + halfT;
-    } else {
-      ax[i] = s.fixed - halfT;
-      bx[i] = s.fixed + halfT;
-      az[i] = s.start;
-      bz[i] = s.end;
-    }
-  }
+  // At d >= 1.6m exp(-d * 3.6) < 0.003, which rounds identically to 255.
+  const maxD2 = 1.6 * 1.6;
 
   for (let row = 0; row < height; row += 1) {
     const z = ((row + 0.5) / height) * worldH - halfH;
     for (let col = 0; col < width; col += 1) {
       const x = ((col + 0.5) / width) * worldW - halfW;
-      let minD2 = maxD2;
-      for (let i = 0; i < segCount; i += 1) {
-        const dz = z < az[i] ? az[i] - z : z > bz[i] ? z - bz[i] : 0;
-        if (dz * dz >= minD2) continue;
-        const dx = x < ax[i] ? ax[i] - x : x > bx[i] ? x - bx[i] : 0;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < minD2) {
-          minD2 = d2;
-          if (minD2 === 0) break;
-        }
-      }
+      const minD2 = minWallDistanceSq(x, z, maxD2, segments);
       const value = minD2 >= maxD2 ? 255 : Math.round((0.37 + 0.63 * (1 - Math.exp(-Math.sqrt(minD2) * 3.6))) * 255);
       const idx = (row * width + col) * 4;
       data[idx] = data[idx + 1] = data[idx + 2] = value;

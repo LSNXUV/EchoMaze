@@ -39,6 +39,177 @@ export interface WallSegment {
 const HALF_CELL = CELL / 2;
 const HALF_WALL = WALL_THICKNESS / 2;
 
+interface WallSpatialIndex {
+  count: number;
+  cols: number;
+  rows: number;
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+  invCell: number;
+  ax: Float64Array;
+  bx: Float64Array;
+  az: Float64Array;
+  bz: Float64Array;
+  cellOffsets: Int32Array;
+  cellSegs: Int32Array;
+  visited: Uint32Array;
+  stamp: number;
+}
+
+const spatialIndexCache = new WeakMap<WallSegment[], WallSpatialIndex>();
+
+function buildWallSpatialIndex(segments: WallSegment[], cols: number, rows: number): WallSpatialIndex {
+  const count = segments.length;
+  const ax = new Float64Array(count);
+  const bx = new Float64Array(count);
+  const az = new Float64Array(count);
+  const bz = new Float64Array(count);
+
+  const gridCols = Math.max(1, cols);
+  const gridRows = Math.max(1, rows);
+  const halfW = (gridCols * CELL) / 2;
+  const halfD = (gridRows * CELL) / 2;
+  const minX = -halfW - HALF_WALL;
+  const minZ = -halfD - HALF_WALL;
+  const maxX = halfW + HALF_WALL;
+  const maxZ = halfD + HALF_WALL;
+  const invCell = 1 / CELL;
+  // Extra border cell accommodates the outer-perimeter wall end-cap overhang cleanly.
+  const idxCols = gridCols + 1;
+  const idxRows = gridRows + 1;
+  const numCells = idxCols * idxRows;
+  const counts = new Int32Array(numCells);
+
+  for (let i = 0; i < count; i += 1) {
+    const s = segments[i];
+    const x0 = s.axis === 'x' ? s.start : s.fixed - HALF_WALL;
+    const x1 = s.axis === 'x' ? s.end : s.fixed + HALF_WALL;
+    const z0 = s.axis === 'x' ? s.fixed - HALF_WALL : s.start;
+    const z1 = s.axis === 'x' ? s.fixed + HALF_WALL : s.end;
+    ax[i] = x0;
+    bx[i] = x1;
+    az[i] = z0;
+    bz[i] = z1;
+
+    const c0 = Math.max(0, Math.min(idxCols - 1, Math.floor((x0 - minX) * invCell)));
+    const c1 = Math.max(0, Math.min(idxCols - 1, Math.floor((x1 - minX) * invCell)));
+    const r0 = Math.max(0, Math.min(idxRows - 1, Math.floor((z0 - minZ) * invCell)));
+    const r1 = Math.max(0, Math.min(idxRows - 1, Math.floor((z1 - minZ) * invCell)));
+    for (let r = r0; r <= r1; r += 1) {
+      const rowOff = r * idxCols;
+      for (let c = c0; c <= c1; c += 1) {
+        counts[rowOff + c] += 1;
+      }
+    }
+  }
+
+  const cellOffsets = new Int32Array(numCells + 1);
+  for (let i = 0; i < numCells; i += 1) {
+    cellOffsets[i + 1] = cellOffsets[i] + counts[i];
+  }
+  const cellSegs = new Int32Array(cellOffsets[numCells]);
+  const writePos = cellOffsets.slice(0, numCells);
+
+  for (let i = 0; i < count; i += 1) {
+    const c0 = Math.max(0, Math.min(idxCols - 1, Math.floor((ax[i] - minX) * invCell)));
+    const c1 = Math.max(0, Math.min(idxCols - 1, Math.floor((bx[i] - minX) * invCell)));
+    const r0 = Math.max(0, Math.min(idxRows - 1, Math.floor((az[i] - minZ) * invCell)));
+    const r1 = Math.max(0, Math.min(idxRows - 1, Math.floor((bz[i] - minZ) * invCell)));
+    for (let r = r0; r <= r1; r += 1) {
+      const rowOff = r * idxCols;
+      for (let c = c0; c <= c1; c += 1) {
+        const cellIdx = rowOff + c;
+        cellSegs[writePos[cellIdx]++] = i;
+      }
+    }
+  }
+
+  return {
+    count,
+    cols: idxCols,
+    rows: idxRows,
+    minX,
+    minZ,
+    maxX,
+    maxZ,
+    invCell,
+    ax,
+    bx,
+    az,
+    bz,
+    cellOffsets,
+    cellSegs,
+    visited: new Uint32Array(count),
+    stamp: 0,
+  };
+}
+
+function nextStamp(index: WallSpatialIndex): number {
+  let stamp = (index.stamp + 1) >>> 0;
+  if (stamp === 0) {
+    index.visited.fill(0);
+    stamp = 1;
+  }
+  index.stamp = stamp;
+  return stamp;
+}
+
+function getSpatialIndex(segments: WallSegment[]): WallSpatialIndex | null {
+  const index = spatialIndexCache.get(segments);
+  return index && index.count === segments.length ? index : null;
+}
+
+/** Inline Liang-Barsky slab intersection against a single axis-aligned box. */
+function segmentHitsBox(
+  x0: number,
+  z0: number,
+  dx: number,
+  dz: number,
+  ax: number,
+  bx: number,
+  az: number,
+  bz: number,
+): boolean {
+  let enter = 0;
+  let leave = 1;
+
+  if (Math.abs(dx) < 1e-9) {
+    if (x0 < ax || x0 > bx) return false;
+  } else {
+    const invDx = 1 / dx;
+    let a = (ax - x0) * invDx;
+    let b = (bx - x0) * invDx;
+    if (a > b) {
+      const tmp = a;
+      a = b;
+      b = tmp;
+    }
+    if (a > enter) enter = a;
+    if (b < leave) leave = b;
+    if (enter > leave) return false;
+  }
+
+  if (Math.abs(dz) < 1e-9) {
+    if (z0 < az || z0 > bz) return false;
+  } else {
+    const invDz = 1 / dz;
+    let a = (az - z0) * invDz;
+    let b = (bz - z0) * invDz;
+    if (a > b) {
+      const tmp = a;
+      a = b;
+      b = tmp;
+    }
+    if (a > enter) enter = a;
+    if (b < leave) leave = b;
+    if (enter > leave) return false;
+  }
+
+  return true;
+}
+
 /** World-space centre of a cell. Kept local so walls.ts stays dependency-light. */
 function centreX(col: number, cols: number): number {
   return (col - (cols - 1) / 2) * CELL;
@@ -144,31 +315,66 @@ export function buildWallSegments(maze: Maze, cols: number, rows: number): WallS
     segment.start -= HALF_WALL;
     segment.end += HALF_WALL;
   }
+
+  spatialIndexCache.set(segments, buildWallSpatialIndex(segments, cols, rows));
   return segments;
 }
 
 /**
  * Does a circle of radius `radius` at (x, z) overlap any wall?
  *
- * Closest-point test against each segment's box. The segment end caps are
- * therefore rounded, which is what stops the player edging in at a wall's
- * endpoint — the old per-cell band test had square ends and a visible gap
- * exactly there.
+ * Closest-point test against each segment's box. Uses the grid spatial index
+ * when available for O(1) candidate lookups with mathematically identical bounds.
  */
 export function circleHitsWall(x: number, z: number, radius: number, segments: WallSegment[]): boolean {
-  const halfT = WALL_THICKNESS / 2;
   const r2 = radius * radius;
+  const index = getSpatialIndex(segments);
+  if (index) {
+    if (x + radius < index.minX || x - radius > index.maxX || z + radius < index.minZ || z - radius > index.maxZ) {
+      return false;
+    }
+    const { cols, rows, minX, minZ, invCell, ax, bx, az, bz, cellOffsets, cellSegs, visited } = index;
+    const c0 = Math.max(0, Math.min(cols - 1, Math.floor((x - radius - minX) * invCell)));
+    const c1 = Math.max(0, Math.min(cols - 1, Math.floor((x + radius - minX) * invCell)));
+    const r0 = Math.max(0, Math.min(rows - 1, Math.floor((z - radius - minZ) * invCell)));
+    const r1 = Math.max(0, Math.min(rows - 1, Math.floor((z + radius - minZ) * invCell)));
+    const stamp = nextStamp(index);
+
+    for (let r = r0; r <= r1; r += 1) {
+      const rowOff = r * cols;
+      for (let c = c0; c <= c1; c += 1) {
+        const cellIdx = rowOff + c;
+        const start = cellOffsets[cellIdx];
+        const end = cellOffsets[cellIdx + 1];
+        for (let k = start; k < end; k += 1) {
+          const segIdx = cellSegs[k];
+          if (visited[segIdx] === stamp) continue;
+          visited[segIdx] = stamp;
+
+          const xMin = ax[segIdx];
+          const xMax = bx[segIdx];
+          const zMin = az[segIdx];
+          const zMax = bz[segIdx];
+          const cx = x < xMin ? xMin : x > xMax ? xMax : x;
+          const cz = z < zMin ? zMin : z > zMax ? zMax : z;
+          const dx = x - cx;
+          const dz = z - cz;
+          if (dx * dx + dz * dz < r2) return true;
+        }
+      }
+    }
+    return false;
+  }
 
   for (let i = 0; i < segments.length; i += 1) {
     const s = segments[i];
-    // Box corners in world space.
-    const ax = s.axis === 'x' ? s.start : s.fixed - halfT;
-    const bx = s.axis === 'x' ? s.end : s.fixed + halfT;
-    const az = s.axis === 'x' ? s.fixed - halfT : s.start;
-    const bz = s.axis === 'x' ? s.fixed + halfT : s.end;
+    const xMin = s.axis === 'x' ? s.start : s.fixed - HALF_WALL;
+    const xMax = s.axis === 'x' ? s.end : s.fixed + HALF_WALL;
+    const zMin = s.axis === 'x' ? s.fixed - HALF_WALL : s.start;
+    const zMax = s.axis === 'x' ? s.fixed + HALF_WALL : s.end;
 
-    const cx = x < ax ? ax : x > bx ? bx : x;
-    const cz = z < az ? az : z > bz ? bz : z;
+    const cx = x < xMin ? xMin : x > xMax ? xMax : x;
+    const cz = z < zMin ? zMin : z > zMax ? zMax : z;
     const dx = x - cx;
     const dz = z - cz;
     if (dx * dx + dz * dz < r2) return true;
@@ -176,26 +382,207 @@ export function circleHitsWall(x: number, z: number, radius: number, segments: W
   return false;
 }
 
-/** Exact segment/box intersection; prevents contact damage through a wall. */
+/**
+ * Exact squared distance from (x, z) to the nearest wall box, capped at `maxDistSq`.
+ * Used by static contact-AO baking to avoid O(W*H*N) scans across all wall segments.
+ */
+export function minWallDistanceSq(x: number, z: number, maxDistSq: number, segments: WallSegment[]): number {
+  let minD2 = maxDistSq;
+  const maxD = Math.sqrt(maxDistSq);
+  const index = getSpatialIndex(segments);
+  if (index) {
+    if (x + maxD < index.minX || x - maxD > index.maxX || z + maxD < index.minZ || z - maxD > index.maxZ) {
+      return minD2;
+    }
+    const { cols, rows, minX, minZ, invCell, ax, bx, az, bz, cellOffsets, cellSegs, visited } = index;
+    const c0 = Math.max(0, Math.min(cols - 1, Math.floor((x - maxD - minX) * invCell)));
+    const c1 = Math.max(0, Math.min(cols - 1, Math.floor((x + maxD - minX) * invCell)));
+    const r0 = Math.max(0, Math.min(rows - 1, Math.floor((z - maxD - minZ) * invCell)));
+    const r1 = Math.max(0, Math.min(rows - 1, Math.floor((z + maxD - minZ) * invCell)));
+    const stamp = nextStamp(index);
+
+    for (let r = r0; r <= r1; r += 1) {
+      const rowOff = r * cols;
+      for (let c = c0; c <= c1; c += 1) {
+        const cellIdx = rowOff + c;
+        const start = cellOffsets[cellIdx];
+        const end = cellOffsets[cellIdx + 1];
+        for (let k = start; k < end; k += 1) {
+          const segIdx = cellSegs[k];
+          if (visited[segIdx] === stamp) continue;
+          visited[segIdx] = stamp;
+
+          const dz = z < az[segIdx] ? az[segIdx] - z : z > bz[segIdx] ? z - bz[segIdx] : 0;
+          if (dz * dz >= minD2) continue;
+          const dx = x < ax[segIdx] ? ax[segIdx] - x : x > bx[segIdx] ? x - bx[segIdx] : 0;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < minD2) {
+            minD2 = d2;
+            if (minD2 === 0) return 0;
+          }
+        }
+      }
+    }
+    return minD2;
+  }
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const s = segments[i];
+    const xMin = s.axis === 'x' ? s.start : s.fixed - HALF_WALL;
+    const xMax = s.axis === 'x' ? s.end : s.fixed + HALF_WALL;
+    const zMin = s.axis === 'x' ? s.fixed - HALF_WALL : s.start;
+    const zMax = s.axis === 'x' ? s.fixed + HALF_WALL : s.end;
+    const dz = z < zMin ? zMin - z : z > zMax ? z - zMax : 0;
+    if (dz * dz >= minD2) continue;
+    const dx = x < xMin ? xMin - x : x > xMax ? x - xMax : 0;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < minD2) {
+      minD2 = d2;
+      if (minD2 === 0) return 0;
+    }
+  }
+  return minD2;
+}
+
+function testSegmentCell(
+  index: WallSpatialIndex,
+  c: number,
+  r: number,
+  stamp: number,
+  x0: number,
+  z0: number,
+  dx: number,
+  dz: number,
+): boolean {
+  if (c < 0 || c >= index.cols || r < 0 || r >= index.rows) return false;
+  const cellIdx = r * index.cols + c;
+  const start = index.cellOffsets[cellIdx];
+  const end = index.cellOffsets[cellIdx + 1];
+  const { cellSegs, visited, ax, bx, az, bz } = index;
+  for (let k = start; k < end; k += 1) {
+    const segIdx = cellSegs[k];
+    if (visited[segIdx] === stamp) continue;
+    visited[segIdx] = stamp;
+    if (segmentHitsBox(x0, z0, dx, dz, ax[segIdx], bx[segIdx], az[segIdx], bz[segIdx])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Exact segment/box intersection; prevents contact damage and visibility leaks through walls.
+ * Uses Amanatides-Woo grid DDA over the wall spatial index for O(rayLength) queries.
+ */
 export function segmentHitsWall(
   x0: number, z0: number, x1: number, z1: number, segments: WallSegment[],
 ): boolean {
-  const halfT = WALL_THICKNESS / 2;
-  const dx = x1 - x0, dz = z1 - z0;
-  for (const s of segments) {
-    const ax = s.axis === 'x' ? s.start : s.fixed - halfT;
-    const bx = s.axis === 'x' ? s.end : s.fixed + halfT;
-    const az = s.axis === 'x' ? s.fixed - halfT : s.start;
-    const bz = s.axis === 'x' ? s.fixed + halfT : s.end;
-    let enter = 0, leave = 1;
-    const clip = (origin: number, delta: number, min: number, max: number): boolean => {
-      if (Math.abs(delta) < 1e-9) return origin >= min && origin <= max;
-      const a = (min - origin) / delta, b = (max - origin) / delta;
-      enter = Math.max(enter, Math.min(a, b));
-      leave = Math.min(leave, Math.max(a, b));
-      return enter <= leave;
-    };
-    if (clip(x0, dx, ax, bx) && clip(z0, dz, az, bz)) return true;
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const index = getSpatialIndex(segments);
+  if (index) {
+    const { cols, rows, minX, minZ, maxX, maxZ, invCell } = index;
+
+    // Clip segment [0, 1] to the spatial grid bounds first.
+    let tEnter = 0;
+    let tLeave = 1;
+    if (Math.abs(dx) < 1e-9) {
+      if (x0 < minX || x0 > maxX) return false;
+    } else {
+      const invDx = 1 / dx;
+      let a = (minX - x0) * invDx;
+      let b = (maxX - x0) * invDx;
+      if (a > b) { const tmp = a; a = b; b = tmp; }
+      if (a > tEnter) tEnter = a;
+      if (b < tLeave) tLeave = b;
+      if (tEnter > tLeave) return false;
+    }
+    if (Math.abs(dz) < 1e-9) {
+      if (z0 < minZ || z0 > maxZ) return false;
+    } else {
+      const invDz = 1 / dz;
+      let a = (minZ - z0) * invDz;
+      let b = (maxZ - z0) * invDz;
+      if (a > b) { const tmp = a; a = b; b = tmp; }
+      if (a > tEnter) tEnter = a;
+      if (b < tLeave) tLeave = b;
+      if (tEnter > tLeave) return false;
+    }
+
+    const sx = x0 + dx * tEnter;
+    const sz = z0 + dz * tEnter;
+    const ex = x0 + dx * tLeave;
+    const ez = z0 + dz * tLeave;
+
+    const cStart = Math.max(0, Math.min(cols - 1, Math.floor((sx - minX) * invCell)));
+    const rStart = Math.max(0, Math.min(rows - 1, Math.floor((sz - minZ) * invCell)));
+    const cEnd = Math.max(0, Math.min(cols - 1, Math.floor((ex - minX) * invCell)));
+    const rEnd = Math.max(0, Math.min(rows - 1, Math.floor((ez - minZ) * invCell)));
+
+    const stamp = nextStamp(index);
+
+    // Fast path for short rays (contact/pickup checks & same-corridor rays spanning <= 2x2 cells).
+    const spanC = Math.abs(cEnd - cStart);
+    const spanR = Math.abs(rEnd - rStart);
+    if (spanC <= 1 && spanR <= 1) {
+      const cMin = Math.min(cStart, cEnd);
+      const cMax = Math.max(cStart, cEnd);
+      const rMin = Math.min(rStart, rEnd);
+      const rMax = Math.max(rStart, rEnd);
+      for (let r = rMin; r <= rMax; r += 1) {
+        for (let c = cMin; c <= cMax; c += 1) {
+          if (testSegmentCell(index, c, r, stamp, x0, z0, dx, dz)) return true;
+        }
+      }
+      return false;
+    }
+
+    // Amanatides-Woo grid DDA with conservative corner tie-breaking.
+    let c = cStart;
+    let r = rStart;
+    const stepC = dx > 1e-9 ? 1 : dx < -1e-9 ? -1 : 0;
+    const stepR = dz > 1e-9 ? 1 : dz < -1e-9 ? -1 : 0;
+    const tDeltaX = stepC !== 0 ? Math.abs(CELL / dx) : Infinity;
+    const tDeltaZ = stepR !== 0 ? Math.abs(CELL / dz) : Infinity;
+    let tMaxX = stepC !== 0
+      ? ((minX + (c + (stepC > 0 ? 1 : 0)) * CELL) - x0) / dx
+      : Infinity;
+    let tMaxZ = stepR !== 0
+      ? ((minZ + (r + (stepR > 0 ? 1 : 0)) * CELL) - z0) / dz
+      : Infinity;
+
+    const maxSteps = cols + rows + 4;
+    for (let step = 0; step < maxSteps; step += 1) {
+      if (testSegmentCell(index, c, r, stamp, x0, z0, dx, dz)) return true;
+      if (c === cEnd && r === rEnd) break;
+      const diff = tMaxX - tMaxZ;
+      if (Math.abs(diff) <= 1e-9) {
+        // Ray passes through (or within 1e-9 of) a grid corner: inspect both adjacent cells.
+        if (stepC !== 0 && testSegmentCell(index, c + stepC, r, stamp, x0, z0, dx, dz)) return true;
+        if (stepR !== 0 && testSegmentCell(index, c, r + stepR, stamp, x0, z0, dx, dz)) return true;
+        c += stepC;
+        r += stepR;
+        tMaxX += tDeltaX;
+        tMaxZ += tDeltaZ;
+      } else if (diff < 0) {
+        c += stepC;
+        tMaxX += tDeltaX;
+      } else {
+        r += stepR;
+        tMaxZ += tDeltaZ;
+      }
+      if (c < 0 || c >= cols || r < 0 || r >= rows) break;
+    }
+    return false;
+  }
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const s = segments[i];
+    const xMin = s.axis === 'x' ? s.start : s.fixed - HALF_WALL;
+    const xMax = s.axis === 'x' ? s.end : s.fixed + HALF_WALL;
+    const zMin = s.axis === 'x' ? s.fixed - HALF_WALL : s.start;
+    const zMax = s.axis === 'x' ? s.fixed + HALF_WALL : s.end;
+    if (segmentHitsBox(x0, z0, dx, dz, xMin, xMax, zMin, zMax)) return true;
   }
   return false;
 }

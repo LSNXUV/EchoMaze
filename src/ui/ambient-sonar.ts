@@ -50,8 +50,6 @@ export class AmbientSonarBackdrop {
       if (!this.active || this.width <= 0 || this.height <= 0) return;
       this.pointerX = e.clientX / this.width;
       this.pointerY = e.clientY / this.height;
-      document.documentElement.style.setProperty('--pointer-x', `${(this.pointerX * 100).toFixed(1)}%`);
-      document.documentElement.style.setProperty('--pointer-y', `${(this.pointerY * 100).toFixed(1)}%`);
     };
     window.addEventListener('pointermove', this.onPointerMove, { passive: true });
 

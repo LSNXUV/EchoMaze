@@ -2546,6 +2546,64 @@ kbd {
   margin-top: 8px;
 }
 
+.pause-audio-hint {
+  position: fixed;
+  right: max(22px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: rgba(8, 13, 24, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  color: rgba(169, 184, 206, 0.78);
+  font-size: 12px;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  user-select: none;
+  transition: color 180ms var(--ease-out), border-color 180ms var(--ease-out), opacity 180ms var(--ease-out);
+}
+
+.pause-audio-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(56, 232, 214, 0.55);
+  flex-shrink: 0;
+  transition: background 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+}
+
+.pause-audio-hint[data-muted="true"] .pause-audio-dot {
+  background: rgba(148, 163, 184, 0.45);
+  box-shadow: none;
+}
+
+.pause-audio-hint[data-muted="true"] {
+  color: rgba(148, 163, 184, 0.62);
+}
+
+.pause-audio-sep {
+  opacity: 0.42;
+}
+
+.pause-audio-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  padding: 1px 5px;
+  margin: 0 1px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
 .death-card {
   border-color: rgba(255, 94, 108, 0.28);
   box-shadow:

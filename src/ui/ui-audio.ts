@@ -485,15 +485,17 @@ class UiAudioEngine {
     }
   }
 
-  private routeNode(ctx: AudioContext, node: AudioNode, reverbAmount = 0): void {
-    if (!this.dryBus || !this.reverbSend) return;
+  private routeNode(ctx: AudioContext, node: AudioNode, reverbAmount = 0): GainNode | null {
+    if (!this.dryBus || !this.reverbSend) return null;
     node.connect(this.dryBus);
     if (reverbAmount > 0) {
       const send = ctx.createGain();
       send.gain.value = reverbAmount;
       node.connect(send);
       send.connect(this.reverbSend);
+      return send;
     }
+    return null;
   }
 
   private dampedTone(
@@ -527,9 +529,10 @@ class UiAudioEngine {
     env.gain.setTargetAtTime(0.0001, peakAt, opts.tau);
     env.gain.setTargetAtTime(0, end, 0.003);
 
+    let filter: BiquadFilterNode | null = null;
     let chain: AudioNode = osc;
     if (opts.filterStartHz) {
-      const filter = ctx.createBiquadFilter();
+      filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
       filter.frequency.setValueAtTime(Math.max(40, opts.filterStartHz), opts.start);
       if (opts.filterEndHz && opts.filterEndHz !== opts.filterStartHz) {
@@ -540,7 +543,17 @@ class UiAudioEngine {
     }
 
     chain.connect(env);
-    this.routeNode(ctx, env, opts.reverb ?? 0);
+    const send = this.routeNode(ctx, env, opts.reverb ?? 0);
+    osc.addEventListener(
+      'ended',
+      () => {
+        osc.disconnect();
+        filter?.disconnect();
+        env.disconnect();
+        send?.disconnect();
+      },
+      { once: true },
+    );
     osc.start(opts.start);
     osc.stop(end + 0.02);
   }
@@ -583,7 +596,17 @@ class UiAudioEngine {
 
     src.connect(filter);
     filter.connect(env);
-    this.routeNode(ctx, env, opts.reverb ?? 0);
+    const send = this.routeNode(ctx, env, opts.reverb ?? 0);
+    src.addEventListener(
+      'ended',
+      () => {
+        src.disconnect();
+        filter.disconnect();
+        env.disconnect();
+        send?.disconnect();
+      },
+      { once: true },
+    );
 
     const maxOffset = Math.max(0, this.noiseBuffer.duration - opts.duration - 0.04);
     const offset = maxOffset > 0 ? ((this.noiseOffsetSeed++ * 0.113) % maxOffset) : 0;

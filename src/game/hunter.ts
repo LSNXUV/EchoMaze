@@ -271,6 +271,23 @@ export class Hunter {
 
     if (!target) return;
 
+    // Exact path reuse: maze walls are static, so if our current path already terminates at
+    // `target` and the hunter is still positioned on the current or previous waypoint cell,
+    // running another BFS would return the exact same shortest-path suffix.
+    if (this.path.length > 0 && this.pathIndex < this.path.length) {
+      const endNode = this.path[this.path.length - 1];
+      if (endNode.col === target.col && endNode.row === target.row) {
+        const curNode = this.path[this.pathIndex];
+        const prevNode = this.pathIndex > 0 ? this.path[this.pathIndex - 1] : null;
+        if (
+          (curNode.col === currentCell.col && curNode.row === currentCell.row) ||
+          (prevNode !== null && prevNode.col === currentCell.col && prevNode.row === currentCell.row)
+        ) {
+          return;
+        }
+      }
+    }
+
     const nextPath = shortestPath(this.maze, currentCell, target);
     if (nextPath.length > 1) {
       const stillValid =

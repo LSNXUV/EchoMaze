@@ -57,6 +57,8 @@ export class Minimap {
   private readonly onWindowResize: () => void;
   // Preallocated per-opacity coordinate buckets eliminate ~300-500 Canvas2D stroke() calls/frame.
   private readonly wallBuckets: number[][] = Array.from({ length: WALL_BUCKETS }, () => []);
+  private readonly inRangeHuntersScratch: Array<{ x: number; z: number; frozen: boolean; rx: number; ry: number; worldDist: number }> = [];
+  private readonly edgeItemsScratch: Array<{ kind: ItemKind; x: number; z: number; angle: number; worldDist: number }> = [];
   lastDraw = {
     visibleFragments: 0,
     totalFragments: 0,
@@ -389,21 +391,43 @@ export class Minimap {
     ctx.lineCap = 'round';
     const cullRange = viewRange + 2;
     const cullRangeSq = cullRange * cullRange;
+    const lampRadiusSq = LAMP_RADIUS * LAMP_RADIUS;
+    const echoActive = reveal.active && reveal.range > 0;
+    const echoReach = echoActive ? Math.min(reveal.range, reveal.radius + 0.5) : 0;
+    const echoReachSq = echoReach * echoReach;
+    const echoOriginX = reveal.originX;
+    const echoOriginZ = reveal.originZ;
     const buckets = this.wallBuckets;
     for (let b = 0; b < WALL_BUCKETS; b += 1) buckets[b].length = 0;
 
     for (const seg of level.wallSegments) {
       const span = seg.end - seg.start;
       const count = Math.ceil(span / 0.45);
-      // Fast segment-level AABB cull skips distant wall segments entirely while keeping exact counts.
+      // Fast segment-level AABB cull: skip segments outside radar range OR outside BOTH
+      // the player's lamp disc and the active echo wavefront while keeping exact totalFragments.
       const isX = seg.axis === 'x';
       const along = isX ? px : pz;
       const normal = isX ? pz : px;
       const da = Math.max(seg.start - along, 0, along - seg.end);
       const dn = normal - seg.fixed;
-      if (da * da + dn * dn > cullRangeSq) {
+      const playerSegD2 = da * da + dn * dn;
+      if (playerSegD2 > cullRangeSq) {
         totalFragments += count;
         continue;
+      }
+      if (playerSegD2 >= lampRadiusSq) {
+        if (!echoActive) {
+          totalFragments += count;
+          continue;
+        }
+        const eAlong = isX ? echoOriginX : echoOriginZ;
+        const eNormal = isX ? echoOriginZ : echoOriginX;
+        const eda = Math.max(seg.start - eAlong, 0, eAlong - seg.end);
+        const edn = eNormal - seg.fixed;
+        if (eda * eda + edn * edn > echoReachSq) {
+          totalFragments += count;
+          continue;
+        }
       }
       const step = span / count;
       for (let i = 0; i < count; i += 1) {
@@ -414,7 +438,14 @@ export class Minimap {
         totalFragments += 1;
         const fdx = x - px;
         const fdz = z - pz;
-        if (fdx * fdx + fdz * fdz > cullRangeSq) continue;
+        const fd2 = fdx * fdx + fdz * fdz;
+        if (fd2 > cullRangeSq) continue;
+        if (fd2 >= lampRadiusSq) {
+          if (!echoActive) continue;
+          const edx = x - echoOriginX;
+          const edz = z - echoOriginZ;
+          if (edx * edx + edz * edz > echoReachSq) continue;
+        }
         const light = visibilityAt(x, z, px, pz, reveal);
         if (light <= 0.01) continue;
         visibleFragments += 1;
@@ -498,11 +529,16 @@ export class Minimap {
     const edgeHunterR = clamp(radarRadius * 0.025, 1.9, 2.3);
 
     // 1. Out-of-range hunters render as compact attenuated edge blips.
-    const inRangeHunters: Array<{ x: number; z: number; frozen: boolean; rx: number; ry: number; worldDist: number }> = [];
+    const inRangeHunters = this.inRangeHuntersScratch;
+    inRangeHunters.length = 0;
     for (const hunter of entities.hunters) {
-      const { rx, ry, worldDist } = rotateOffset(hunter.x, hunter.z);
+      const dx = hunter.x - px;
+      const dz = hunter.z - pz;
+      const rx = dx * cosYaw - dz * sinYaw;
+      const ry = dx * sinYaw + dz * cosYaw;
+      const worldDist = Math.hypot(dx, dz);
       if (worldDist <= viewRange) {
-        inRangeHunters.push({ ...hunter, rx, ry, worldDist });
+        inRangeHunters.push({ x: hunter.x, z: hunter.z, frozen: hunter.frozen, rx, ry, worldDist });
         continue;
       }
       const angle = Math.atan2(ry, rx);
@@ -534,13 +570,26 @@ export class Minimap {
     }
 
     // 2. Items: compact borderless glyphs inside corridors; protruding rim pointer + compact glyph within itemEdgeRange.
-    const edgeItems: Array<{ kind: ItemKind; x: number; z: number; angle: number; worldDist: number }> = [];
+    const edgeItems = this.edgeItemsScratch;
+    edgeItems.length = 0;
+    const itemClampR = radarRadius - itemIconR - 2;
     for (const item of entities.items) {
-      const { rx, ry, worldDist } = rotateOffset(item.x, item.z);
+      const dx = item.x - px;
+      const dz = item.z - pz;
+      const rx = dx * cosYaw - dz * sinYaw;
+      const ry = dx * sinYaw + dz * cosYaw;
+      const worldDist = Math.hypot(dx, dz);
       if (worldDist <= viewRange) {
-        const projected = projectMapMarker(item.x, item.z, px, pz, yaw, scale, radarRadius - itemIconR - 2);
-        const sx = cx + projected.x;
-        const sy = cy + projected.y;
+        let pxScreen = rx * scale;
+        let pyScreen = ry * scale;
+        const pDist = worldDist * scale;
+        if (pDist > itemClampR) {
+          const ratio = itemClampR / pDist;
+          pxScreen *= ratio;
+          pyScreen *= ratio;
+        }
+        const sx = cx + pxScreen;
+        const sy = cy + pyScreen;
         this.drawItemGlyph(sx, sy, item.kind, itemIconR, 1);
         markers.push({
           kind: item.kind, x: item.x, z: item.z,
@@ -583,10 +632,18 @@ export class Minimap {
     }
 
     // 3. In-range hunters (high-contrast active threats inside corridors).
+    const hunterClampR = radarRadius - hunterR - 2;
     for (const hunter of inRangeHunters) {
-      const projected = projectMapMarker(hunter.x, hunter.z, px, pz, yaw, scale, radarRadius - hunterR - 2);
-      const sx = cx + projected.x;
-      const sy = cy + projected.y;
+      let hxScreen = hunter.rx * scale;
+      let hyScreen = hunter.ry * scale;
+      const hDist = hunter.worldDist * scale;
+      if (hDist > hunterClampR) {
+        const ratio = hunterClampR / hDist;
+        hxScreen *= ratio;
+        hyScreen *= ratio;
+      }
+      const sx = cx + hxScreen;
+      const sy = cy + hyScreen;
       ctx.fillStyle = '#F5C528';
       ctx.strokeStyle = '#05070C';
       ctx.lineWidth = 1.1;
@@ -612,9 +669,17 @@ export class Minimap {
     const ez = (level.exit.row - (level.rows - 1) / 2) * CELL;
     const exitVec = rotateOffset(ex, ez);
     if (exitVec.worldDist <= viewRange) {
-      const projected = projectMapMarker(ex, ez, px, pz, yaw, scale, radarRadius - 6);
-      const sx = cx + projected.x;
-      const sy = cy + projected.y;
+      const exitClampR = radarRadius - 6;
+      let exScreen = exitVec.rx * scale;
+      let eyScreen = exitVec.ry * scale;
+      const eDist = exitVec.worldDist * scale;
+      if (eDist > exitClampR) {
+        const ratio = exitClampR / eDist;
+        exScreen *= ratio;
+        eyScreen *= ratio;
+      }
+      const sx = cx + exScreen;
+      const sy = cy + eyScreen;
       this.drawExitGate(sx, sy, exitScale);
       markers.push({
         kind: 'exit', x: ex, z: ez,

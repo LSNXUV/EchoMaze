@@ -32,6 +32,7 @@ import { preloadMilkDragonTemplate } from './milk-dragon';
 import { SynthAudio } from './synth-audio';
 import { createRandomSeed, createSeededRandom } from '../utils/random';
 import { worldToCell } from './level';
+import { corridorSightLength, distanceField } from './maze';
 import { Leaderboard } from './leaderboard';
 import { Minimap } from './minimap';
 import { exitNavigation } from './exit-navigation';
@@ -123,12 +124,9 @@ export class EchoMazeGame {
         sprinting: this.player.sprinting,
       },
       seed: this.seed,
-      echo: this.echo.state,
+      echo: { ...this.echo.state },
       map: this.minimap?.lastDraw,
-      objective: (() => {
-        const point = cellCentre(this.level.exit.col, this.level.exit.row, this.level.cols, this.level.rows);
-        return exitNavigation(this.player.position.x, this.player.position.z, this.player.yaw, point.x, point.z);
-      })(),
+      objective: exitNavigation(this.player.position.x, this.player.position.z, this.player.yaw, this.exitCentre.x, this.exitCentre.z),
       wallCount: this.world.wallCount,
       wallSegments: this.level.wallSegments.length,
       modelsLoaded: this.hunters.every((hunter) => hunter.modelLoaded),
@@ -214,9 +212,14 @@ export class EchoMazeGame {
     staminaFill: HTMLElement | null;
     itemBelt: HTMLElement | null;
     beltHint: HTMLElement | null;
+    crosshair: HTMLElement | null;
+    pauseAudioHint: HTMLElement | null;
+    pauseAudioText: HTMLElement | null;
+    pauseAudioAction: HTMLElement | null;
     beltSlots: Record<ItemKind, { slot: HTMLElement | null; count: HTMLElement | null }>;
     fxLayers: Record<ItemKind, HTMLElement | null>;
   };
+  private exitCentre = { x: 0, z: 0 };
   // Fixed-size pooled PointLights keep NUM_POINT_LIGHTS constant (2 exit + 3 item + 4 hunter = 9)
   // across ALL difficulties, random item spawns, and pickups — eliminating mid-run WebGL shader compiles
   // and slashing fragment shader point-light loops by >55% on Hard.
@@ -309,6 +312,10 @@ export class EchoMazeGame {
       staminaFill: document.getElementById('stamina-fill'),
       itemBelt: document.getElementById('item-belt'),
       beltHint: document.getElementById('belt-selected-hint'),
+      crosshair: document.querySelector<HTMLElement>('.crosshair'),
+      pauseAudioHint: document.getElementById('pause-audio-hint'),
+      pauseAudioText: document.getElementById('pause-audio-text'),
+      pauseAudioAction: document.getElementById('pause-audio-action'),
       beltSlots: {
         freeze: beltSlot('freeze'),
         speed: beltSlot('speed'),
@@ -347,36 +354,44 @@ export class EchoMazeGame {
     this.resize(true);
     this.render();
 
+    const bindClick = (id: string, handler: (event: MouseEvent) => void): void => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('click', handler);
+      this.cleanups.push(() => el.removeEventListener('click', handler));
+    };
+
     const startBtn = document.getElementById('start-game');
-    startBtn?.addEventListener('click', (event) => {
+    bindClick('start-game', (event) => {
       if (startBtn instanceof HTMLElement) triggerRipple(startBtn, event.clientX, event.clientY);
       uiAudio.play('start');
       this.startGame();
     });
-    document.getElementById('restart')?.addEventListener('click', () => {
+    bindClick('restart', () => {
       uiAudio.play('start');
       this.restart();
     });
-    document.getElementById('menu-from-pause')?.addEventListener('click', () => {
+    bindClick('restart-from-pause', () => {
+      uiAudio.play('start');
+      this.restart();
+    });
+    bindClick('menu-from-pause', () => {
       uiAudio.play('back');
       this.showMenu();
     });
-    document.getElementById('resume')?.addEventListener('click', () => {
+    bindClick('resume', () => {
       uiAudio.play('click');
       this.resumeGame();
     });
-    document.getElementById('audio-toggle')?.addEventListener('click', () => {
-      setAudioMuted(!isAudioMuted());
-    });
-    document.getElementById('menu-from-victory')?.addEventListener('click', () => {
+    bindClick('menu-from-victory', () => {
       uiAudio.play('back');
       this.showMenu();
     });
-    document.getElementById('menu-from-death')?.addEventListener('click', () => {
+    bindClick('menu-from-death', () => {
       uiAudio.play('back');
       this.showMenu();
     });
-    document.getElementById('next-level')?.addEventListener('click', () => {
+    bindClick('next-level', () => {
       uiAudio.play('start');
       this.nextLevel();
     });
@@ -389,11 +404,11 @@ export class EchoMazeGame {
       this.renderDifficultySelection();
       void this.audio.start();
     };
-    stageSelector?.addEventListener('click', (event) => {
+    const onStageClick = (event: MouseEvent) => {
       const btn = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-difficulty]') : null;
       selectTier(btn?.dataset.difficulty as DifficultyId | undefined);
-    });
-    stageSelector?.addEventListener('keydown', (event) => {
+    };
+    const onStageKeyDown = (event: KeyboardEvent) => {
       const idx = DIFFICULTY_ORDER.indexOf(this.difficulty);
       let nextIdx = -1;
       if (event.key === 'ArrowRight') nextIdx = (idx + 1) % DIFFICULTY_ORDER.length;
@@ -404,23 +419,34 @@ export class EchoMazeGame {
       event.preventDefault();
       this.difficulty = DIFFICULTY_ORDER[nextIdx];
       this.renderDifficultySelection();
-      stageSelector.querySelector<HTMLElement>(`[data-difficulty="${this.difficulty}"]`)?.focus();
+      stageSelector?.querySelector<HTMLElement>(`[data-difficulty="${this.difficulty}"]`)?.focus();
       void this.audio.start();
       uiAudio.play('select', nextIdx);
-    });
-    medalRack?.addEventListener('click', (event) => {
+    };
+    const onMedalRackClick = (event: MouseEvent) => {
       const slot = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-medal-tier]') : null;
       selectTier(slot?.dataset.medalTier as DifficultyId | undefined);
-    });
+    };
+    if (stageSelector) {
+      stageSelector.addEventListener('click', onStageClick);
+      stageSelector.addEventListener('keydown', onStageKeyDown);
+      this.cleanups.push(() => {
+        stageSelector.removeEventListener('click', onStageClick);
+        stageSelector.removeEventListener('keydown', onStageKeyDown);
+      });
+    }
+    if (medalRack) {
+      medalRack.addEventListener('click', onMedalRackClick);
+      this.cleanups.push(() => medalRack.removeEventListener('click', onMedalRackClick));
+    }
     this.renderDifficultySelection();
   }
 
   private syncAudioToggleUi(muted: boolean): void {
-    const pauseButton = document.getElementById('audio-toggle');
-    if (pauseButton) {
-      pauseButton.textContent = muted ? '声音关闭 · M' : '声音开启 · M';
-      pauseButton.setAttribute('aria-pressed', String(muted));
-    }
+    const { pauseAudioHint, pauseAudioText, pauseAudioAction } = this.hudEls;
+    if (pauseAudioHint) pauseAudioHint.dataset.muted = String(muted);
+    if (pauseAudioText) pauseAudioText.textContent = muted ? '已静音' : '声音已开启';
+    if (pauseAudioAction) pauseAudioAction.textContent = muted ? '开启' : '静音';
   }
 
   private syncMedalDeck(state: MedalsState): void {
@@ -611,6 +637,7 @@ export class EchoMazeGame {
     const config = this.runSettings.difficulties[difficultyId];
     this.rng = createSeededRandom(seed);
     this.level = buildLevel(config, seed, () => this.rng());
+    this.exitCentre = cellCentre(this.level.exit.col, this.level.exit.row, this.level.cols, this.level.rows);
 
     // Detach previous level objects from the scene before building the next level,
     // but defer material/geometry disposal until AFTER renderer.compile() so Three.js's
@@ -655,9 +682,8 @@ export class EchoMazeGame {
       this.scene.add(item.group);
     });
 
-    // Face the only open side of the spawn dead end. A random yaw would leave
-    // the player staring at a wall on their first frame, which reads as a bug
-    // in a game where the whole point is that you cannot see.
+    // Face the cleanest, longest hunter-free open corridor leaving the spawn cell so the
+    // player opens onto a legible, safe escape route rather than a wall or oncoming hunter.
     const spawnYaw = this.spawnYawFacingOpenCorridor(this.level.start);
     this.player.reset(this.level.start.col, this.level.start.row, this.level.cols, this.level.rows, spawnYaw);
     this.player.configureSprint(config.sprintDuration, config.sprintRecovery);
@@ -693,19 +719,59 @@ export class EchoMazeGame {
   }
 
   /**
-   * Yaw that looks down the spawn cell's only opening.
-   * Camera forward is (-sin yaw, 0, -cos yaw), so we solve for the open side.
+   * Pick the best initial yaw among the spawn cell's open exits:
+   * prefers an escape direction leading away from nearby hunters with the longest clear sightline.
+   * Camera forward is (-sin yaw, 0, -cos yaw).
    */
   private spawnYawFacingOpenCorridor(cell: { col: number; row: number }): number {
-    const mazeCell = this.level.maze.cells[cell.row * this.level.cols + cell.col];
+    const { maze, cols, rows, hunters } = this.level;
+    const mazeCell = maze.cells[cell.row * cols + cell.col];
     if (!mazeCell) return 0;
 
-    // Prefer the longest-looking exit: any opening that leads somewhere.
-    if (!mazeCell.s) return Math.PI;   // south: forward +z  -> yaw = PI
-    if (!mazeCell.n) return 0;         // north: forward -z  -> yaw = 0
-    if (!mazeCell.e) return -Math.PI / 2; // east: forward +x -> yaw = -PI/2
-    if (!mazeCell.w) return Math.PI / 2;  // west: forward -x -> yaw = PI/2
-    return 0;
+    const dirs: ReadonlyArray<{
+      key: 'n' | 's' | 'e' | 'w';
+      dc: number;
+      dr: number;
+      yaw: number;
+    }> = [
+      { key: 'n', dc: 0, dr: -1, yaw: 0 },
+      { key: 's', dc: 0, dr: 1, yaw: Math.PI },
+      { key: 'e', dc: 1, dr: 0, yaw: -Math.PI / 2 },
+      { key: 'w', dc: -1, dr: 0, yaw: Math.PI / 2 },
+    ];
+
+    const startDist = distanceField(maze, cell);
+    let bestYaw = 0;
+    let bestScore = -Infinity;
+
+    for (const d of dirs) {
+      if (mazeCell[d.key]) continue;
+      const nc = cell.col + d.dc;
+      const nr = cell.row + d.dr;
+      if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+
+      const sight = corridorSightLength(maze, cell, d.key);
+      const nbDist = distanceField(maze, { col: nc, row: nr });
+      let nearestHunterDist = cols + rows;
+      let huntersOnBranch = 0;
+      for (const h of hunters) {
+        const hIdx = h.row * cols + h.col;
+        const distFromNb = nbDist[hIdx];
+        if (distFromNb >= 0 && distFromNb < nearestHunterDist) nearestHunterDist = distFromNb;
+        if (distFromNb >= 0 && startDist[hIdx] >= 0 && distFromNb < startDist[hIdx]) {
+          huntersOnBranch += 1;
+        }
+      }
+      // Strongly prefer corridors with no hunter approaching down them, farther nearest hunter,
+      // and a longer straight sightline on frame 1.
+      const score = (huntersOnBranch === 0 ? 100 : -huntersOnBranch * 25) + nearestHunterDist * 3 + Math.min(sight, 6) * 4;
+      if (score > bestScore) {
+        bestScore = score;
+        bestYaw = d.yaw;
+      }
+    }
+
+    return bestYaw;
   }
 
   private clearInput(): void {
@@ -840,7 +906,7 @@ export class EchoMazeGame {
     }
 
     // 3. Frustum + wall-occlusion cull the 9.7k-tri exit gate visuals (keeping its PointLights mounted).
-    const exitPoint = cellCentre(this.level.exit.col, this.level.exit.row, this.level.cols, this.level.rows);
+    const exitPoint = this.exitCentre;
     this.cullSphere.center.set(exitPoint.x, 1.5, exitPoint.z);
     this.cullSphere.radius = 2.6;
     const exitVisible =
@@ -853,7 +919,8 @@ export class EchoMazeGame {
     if (!this.world) return;
     this.player.applyCamera(this.camera, 72);
     this.syncPooledLightsAndCulling();
-    this.world.updateReveal({ playerPos: this.player.position, echo: this.echo.state, time: this.time });
+    const echoState = this.echo.state;
+    this.world.updateReveal({ playerPos: this.player.position, echo: echoState, time: this.time });
 
     if (this.state !== 'playing') return;
 
@@ -888,7 +955,7 @@ export class EchoMazeGame {
     }
     items.length = itemCount;
 
-    this.minimap?.draw(this.player.position.x, this.player.position.z, this.player.yaw, this.echo.state, {
+    this.minimap?.draw(this.player.position.x, this.player.position.z, this.player.yaw, echoState, {
       hunters,
       items,
     });
@@ -1463,7 +1530,7 @@ export class EchoMazeGame {
     this.audio.echoPing();
     this.audio.duck(0.6);
     this.onPulse?.();
-    const crosshair = document.querySelector<HTMLElement>('.crosshair');
+    const crosshair = this.hudEls.crosshair;
     if (crosshair) {
       crosshair.classList.remove('is-pulsing');
       void crosshair.offsetWidth;
@@ -1576,62 +1643,85 @@ export class EchoMazeGame {
 
     const playerCell = worldToCell(this.player.position.x, this.player.position.z, this.level.cols, this.level.rows);
 
-    for (const hunter of this.hunters) {
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+    const segments = this.level.wallSegments;
+    const contactSq = 1.15 * 1.15;
+    for (let i = 0; i < this.hunters.length; i += 1) {
+      const hunter = this.hunters[i];
       hunter.update(delta, this.player.position, playerCell);
-      const distance = Math.hypot(hunter.position.x - this.player.position.x, hunter.position.z - this.player.position.z);
-      if (!hunter.isFrozen && distance < 1.15 &&
-          !segmentHitsWall(hunter.position.x, hunter.position.z, this.player.position.x, this.player.position.z, this.level.wallSegments)) {
+      if (hunter.isFrozen) continue;
+      const dx = hunter.position.x - px;
+      const dz = hunter.position.z - pz;
+      if (dx * dx + dz * dz < contactSq &&
+          !segmentHitsWall(hunter.position.x, hunter.position.z, px, pz, segments)) {
         this.beginJumpscare(hunter);
         return; // Freeze the entire world; no pickup or victory can override death.
       }
     }
 
-    this.items.forEach((item) => {
+    const pickupSq = 1.2 * 1.2;
+    for (let i = 0; i < this.items.length; i += 1) {
+      const item = this.items[i];
       item.update(delta, this.time);
-      if (item.collected) return;
-      const x = item.group.position.x, z = item.group.position.z;
-      const d = Math.hypot(x - this.player.position.x, z - this.player.position.z);
-      const playerCanClaim = d < 1.2 &&
-        !segmentHitsWall(x, z, this.player.position.x, this.player.position.z, this.level.wallSegments);
-      if (playerCanClaim) {
+      if (item.collected) continue;
+      const x = item.group.position.x;
+      const z = item.group.position.z;
+      const pdx = x - px;
+      const pdz = z - pz;
+      if (pdx * pdx + pdz * pdz < pickupSq && !segmentHitsWall(x, z, px, pz, segments)) {
         item.animateCollect(() => {});
         this.collectPlayerItem(item.kind);
-        return;
+        continue;
       }
-      const claimant = this.hunters.find((h) => !h.isFrozen &&
-        Math.hypot(x - h.position.x, z - h.position.z) < 1.2 &&
-        !segmentHitsWall(x, z, h.position.x, h.position.z, this.level.wallSegments));
-      if (!claimant) return;
+      let claimant: Hunter | null = null;
+      for (let hIdx = 0; hIdx < this.hunters.length; hIdx += 1) {
+        const h = this.hunters[hIdx];
+        if (h.isFrozen) continue;
+        const hdx = x - h.position.x;
+        const hdz = z - h.position.z;
+        if (hdx * hdx + hdz * hdz < pickupSq && !segmentHitsWall(x, z, h.position.x, h.position.z, segments)) {
+          claimant = h;
+          break;
+        }
+      }
+      if (!claimant) continue;
       item.animateCollect(() => {});
       claimant.claimItem(item.kind);
       if (item.kind === 'freeze') {
         // Its owner stays mobile; only the other hunters are frozen. This
         // avoids immobilising the player for an item somebody else collected.
-        this.hunters.forEach((h) => { if (h !== claimant) h.freeze(ITEMS.freeze.duration); });
+        for (let hIdx = 0; hIdx < this.hunters.length; hIdx += 1) {
+          const h = this.hunters[hIdx];
+          if (h !== claimant) h.freeze(ITEMS.freeze.duration);
+        }
       }
       this.audio.alert();
-    });
+    }
 
     this.echo.update(delta);
 
     const proximities = this.hunterProximities;
     proximities.length = this.hunters.length;
     let maxProx = 0;
+    let allHuntersFrozen = this.hunters.length > 0;
     for (let i = 0; i < this.hunters.length; i += 1) {
-      const p = this.hunters[i].proximityTo(this.player.position);
+      const h = this.hunters[i];
+      if (!h.isFrozen) allHuntersFrozen = false;
+      const p = h.proximityTo(this.player.position);
       proximities[i] = p;
       if (p > maxProx) maxProx = p;
     }
-    this.audio.updateHunters(proximities, frozenHunters);
+    this.audio.updateHunters(proximities, frozenHunters || allHuntersFrozen);
     this.audio.updateHeartbeat(delta, maxProx);
     this.audio.setDanger(maxProx);
     this.audio.duck(1 - this.echo.energy * 0.4);
 
     this.updateHUD();
 
-    const exitCentre = cellCentre(this.level.exit.col, this.level.exit.row, this.level.cols, this.level.rows);
-    const exitDist = Math.hypot(this.player.position.x - exitCentre.x, this.player.position.z - exitCentre.z);
-    if (exitDist < 1.45) {
+    const exitDx = px - this.exitCentre.x;
+    const exitDz = pz - this.exitCentre.z;
+    if (exitDx * exitDx + exitDz * exitDz < 1.45 * 1.45) {
       // Freeze actual attempt statistics before any async identity/cloud work.
       const result = scoreRun({ runId: this.runId, difficulty: this.difficulty,
         timeMs: this.runTime * 1000, echoes: this.echoCount, pickups: this.pickupCount,
@@ -1929,8 +2019,7 @@ export class EchoMazeGame {
 
     // User-requested objective compass: point toward the gate, not through a
     // solved route. A straight-line distance avoids implying walkable distance.
-    const centre = cellCentre(this.level.exit.col, this.level.exit.row, this.level.cols, this.level.rows);
-    const target = exitNavigation(this.player.position.x, this.player.position.z, this.player.yaw, centre.x, centre.z);
+    const target = exitNavigation(this.player.position.x, this.player.position.z, this.player.yaw, this.exitCentre.x, this.exitCentre.z);
     const distText = target.distanceM.toFixed(1);
     if (distText !== this.hudCache.exitDist) {
       this.hudCache.exitDist = distText;
