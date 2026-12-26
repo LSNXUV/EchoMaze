@@ -1,4 +1,4 @@
-# Local-only Wrangler config for `npm run dev:cf` and `npm run db:migrate:local`.
+# Local-only Wrangler config for `pnpm run dev:cf` and `pnpm run db:migrate:local`.
 # Intentionally NOT named `wrangler.toml` so Cloudflare Pages Git deployments
 # manage the production D1 binding (`DB`) and secrets cleanly in the Dashboard.
 

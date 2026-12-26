@@ -1,4 +1,4 @@
-# Copy to `.dev.vars` for local `npm run dev:cf` testing (never commit `.dev.vars`).
+# Copy to `.dev.vars` for local `pnpm run dev:cf` testing (never commit `.dev.vars`).
 # In Cloudflare Pages production, configure these in Settings -> Variables and Secrets.
 
 GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com

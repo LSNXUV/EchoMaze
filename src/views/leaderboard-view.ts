@@ -170,7 +170,7 @@ export function mountLeaderboardView(container: HTMLElement): MountedView {
           cloudConfigured() && state.health?.ok
             ? '使用 Google 登录后即可同步个人成绩并浏览全球玩家竞技榜。'
             : cloudConfigured()
-              ? '当前未连接云端后端（本地预览请运行 npm run dev:cf），登录后可同步个人成绩与全球竞技榜。'
+              ? '当前未连接云端后端（本地预览请运行 pnpm run dev:cf），登录后可同步个人成绩与全球竞技榜。'
               : '当前为离线模式，仅支持本地离线探索。',
         );
         empty.append(msg);

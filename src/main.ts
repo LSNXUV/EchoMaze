@@ -55,7 +55,9 @@ async function ensureGame(): Promise<EchoMazeGame> {
 
 function syncAmbientForGameState(state: GameState): void {
   const inActiveRun = router.route.id === 'game' && (state === 'playing' || state === 'jumpscare');
-  ambient?.setActive(!inActiveRun);
+  // #game-canvas (z-index: 10, opaque) completely covers #ambient-sonar (z-index: 1) on the `/` route,
+  // so keep the 2D ambient canvas active only on standalone SPA views where it is actually visible.
+  ambient?.setActive(router.route.id !== 'game');
   uiAudio.setSuppressed(inActiveRun);
 }
 
@@ -140,9 +142,9 @@ function wireMenuChrome(): () => void {
   };
   document.addEventListener('keydown', onGlobalKey);
 
-  // Emit subtle ambient sonar wave on menu primary clicks
+  // Emit subtle ambient sonar wave on standalone view primary clicks
   const onAmbientPulse = (event: MouseEvent) => {
-    if (router.route.id === 'game' && gameInstance?.currentState === 'playing') return;
+    if (router.route.id === 'game') return;
     const target = event.target instanceof Element ? event.target.closest('button, a[href]') : null;
     if (!target) return;
     ambient?.emitWave(event.clientX, event.clientY, target.matches('.btn-primary'));

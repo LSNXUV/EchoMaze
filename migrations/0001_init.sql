@@ -1,6 +1,6 @@
 -- Echo Maze · Cloudflare D1 initial schema
--- Apply locally:  npm run db:migrate:local
--- Apply remotely: npx wrangler d1 migrations apply <your-d1-db-name> --remote
+-- Apply locally:  pnpm run db:migrate:local
+-- Apply remotely: pnpm exec wrangler d1 migrations apply <your-d1-db-name> --remote
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,

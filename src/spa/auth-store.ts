@@ -63,7 +63,7 @@ class AuthStore {
   loginHint(): string {
     const { ready, health } = this.state;
     if (!ready) return '使用 Google 账号登录并同步竞技榜成绩';
-    if (health && !health.ok) return '后端未连接（本地联调请运行 npm run dev:cf）';
+    if (health && !health.ok) return '后端未连接（本地联调请运行 pnpm run dev:cf）';
     if (health && health.authConfigured === false) return 'Google OAuth 未配置（请配置 .dev.vars 或 Pages 环境变量）';
     return '使用 Google 账号登录并同步竞技榜成绩';
   }
@@ -72,7 +72,7 @@ class AuthStore {
     if (!cloudConfigured()) throw new Error('当前为离线构建，已禁用云端登录');
     const { ready, health } = this.state;
     if (ready && health && !health.ok) {
-      throw new Error('后端未连接：本地预览请运行 npm run dev:cf 启动云端服务');
+      throw new Error('后端未连接：本地预览请运行 pnpm run dev:cf 启动云端服务');
     }
     if (ready && health && health.authConfigured === false) {
       throw new Error('Google 登录未配置：请在 .dev.vars 或 Pages 环境变量中配置 OAuth');

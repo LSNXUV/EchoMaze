@@ -20,6 +20,7 @@ export interface WorldHandles {
   floorMaterial: RevealedMaterial;
   ceilingMaterial: RevealedMaterial;
   exitGroup: THREE.Group;
+  setExitRenderVisible(visible: boolean): void;
   updateReveal(params: RevealParams): void;
   dispose(): void;
 }
@@ -157,6 +158,8 @@ function addServiceKit(
   });
   base.computeBoundingSphere();
   cornice.computeBoundingSphere();
+  base.renderOrder = -1;
+  cornice.renderOrder = -1;
   group.add(base, cornice);
 
   // 2. Twin overhead industrial conduit pipes with periodic machined steel flange couplings
@@ -179,6 +182,7 @@ function addServiceKit(
     }
   }
   pipes.computeBoundingSphere();
+  pipes.renderOrder = -1;
   group.add(pipes);
 
   const cellCount = level.cols * level.rows;
@@ -221,6 +225,9 @@ function addServiceKit(
   flanges.computeBoundingSphere();
   supports.computeBoundingSphere();
   rods.computeBoundingSphere();
+  flanges.renderOrder = -1;
+  supports.renderOrder = -1;
+  rods.renderOrder = -1;
   group.add(flanges, supports, rods);
 }
 
@@ -258,17 +265,40 @@ export function buildWorld(level: Level, maxAnisotropy = 16): WorldHandles {
   });
   walls.instanceMatrix.needsUpdate = true;
   walls.computeBoundingSphere();
-  group.add(walls);
+  walls.renderOrder = -3;
+
+  // Lightweight depth-only wall prepass (~2.6k tris on Hard, 1 draw call) populates the
+  // Z-buffer with frontmost walls first so hardware Early-Z rejects all occluded back walls,
+  // floors, ceilings, and 53k-tri ceiling pipe/flange service kit before running PBR shaders.
+  const depthPrepassMat = new THREE.MeshBasicMaterial({
+    colorWrite: false,
+    depthWrite: true,
+    depthTest: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  });
+  depthPrepassMat.name = 'solid-maze-walls-depth-prepass';
+  extraDisposables.push(depthPrepassMat);
+  const wallsDepthPrepass = new THREE.InstancedMesh(wallGeometry, depthPrepassMat, wallSegments.length);
+  wallsDepthPrepass.name = 'solid-maze-walls-depth-prepass';
+  wallsDepthPrepass.instanceMatrix.array.set(walls.instanceMatrix.array);
+  wallsDepthPrepass.instanceMatrix.needsUpdate = true;
+  wallsDepthPrepass.computeBoundingSphere();
+  wallsDepthPrepass.renderOrder = -4;
+  group.add(wallsDepthPrepass, walls);
 
   const planeGeometry = new THREE.PlaneGeometry(cols * CELL, rows * CELL);
   geometry.push(planeGeometry);
   const floor = new THREE.Mesh(planeGeometry, floorMaterial);
   floor.name = 'maze-floor';
   floor.rotation.x = -Math.PI / 2;
+  floor.renderOrder = -2;
   const ceiling = new THREE.Mesh(planeGeometry, ceilingMaterial);
   ceiling.name = 'maze-ceiling';
   ceiling.rotation.x = Math.PI / 2;
   ceiling.position.y = WALL_HEIGHT;
+  ceiling.renderOrder = -2;
   group.add(floor, ceiling);
   addServiceKit(level, group, steelMaterial, wallMaterial, geometry);
 
@@ -278,6 +308,12 @@ export function buildWorld(level: Level, maxAnisotropy = 16): WorldHandles {
   exitGroup.name = 'exit-gate';
   exitGroup.position.set(exitCentre.x, 0, exitCentre.z);
 
+  // Visual sub-group can be occlusion-culled independently while exitLight/exitRimLight remain
+  // permanently attached to exitGroup so NUM_POINT_LIGHTS stays constant (zero mid-run recompiles).
+  const exitVisuals = new THREE.Group();
+  exitVisuals.name = 'exit-gate-visuals';
+  exitGroup.add(exitVisuals);
+
   // Instant fallback outline while GLB resolves
   const fallbackGroup = new THREE.Group();
   const fallbackMat = new THREE.MeshBasicMaterial({ color: '#ffb347', side: THREE.DoubleSide });
@@ -286,7 +322,7 @@ export function buildWorld(level: Level, maxAnisotropy = 16): WorldHandles {
   fallbackRing.rotation.x = -Math.PI / 2;
   fallbackRing.position.y = 0.05;
   fallbackGroup.add(fallbackRing);
-  exitGroup.add(fallbackGroup);
+  exitVisuals.add(fallbackGroup);
   extraDisposables.push(fallbackRingGeo, fallbackMat);
 
   // Sleek low-haze rising golden extraction portal energy curtain
@@ -301,7 +337,7 @@ export function buildWorld(level: Level, maxAnisotropy = 16): WorldHandles {
   });
   const vortexMesh = new THREE.Mesh(vortexGeo, vortexMat);
   vortexMesh.position.y = 1.40;
-  exitGroup.add(vortexMesh);
+  exitVisuals.add(vortexMesh);
   extraDisposables.push(vortexGeo, vortexMat);
 
   // Crisp animated floating golden energy rings pulsing inside the extraction portal
@@ -319,7 +355,7 @@ export function buildWorld(level: Level, maxAnisotropy = 16): WorldHandles {
   const holoRingHigh = new THREE.Mesh(holoRingGeo, holoRingMat);
   holoRingHigh.rotation.x = Math.PI / 2;
   holoRingHigh.position.y = 1.65;
-  exitGroup.add(holoRingLow, holoRingHigh);
+  exitVisuals.add(holoRingLow, holoRingHigh);
   extraDisposables.push(holoRingGeo, holoRingMat);
 
   // Warm core beacon light + exterior raking architectural rim light strictly scoped to exitGroup
@@ -372,8 +408,8 @@ export function buildWorld(level: Level, maxAnisotropy = 16): WorldHandles {
         beaconCrystal = obj;
       }
     });
-    exitGroup.remove(fallbackGroup);
-    exitGroup.add(gateClone);
+    exitVisuals.remove(fallbackGroup);
+    exitVisuals.add(gateClone);
   };
 
   if (resolvedExitGateTemplate) {
@@ -405,27 +441,37 @@ export function buildWorld(level: Level, maxAnisotropy = 16): WorldHandles {
     // Like ItemPickup, the extraction gate remains self-illuminated in darkness:
     // opaque maze walls still occlude it via the depth buffer and clip unrevealed
     // wall fragments to exact #000000 via visibilityAt(), so no light leaks through.
-    const pulse = 0.5 + 0.5 * Math.sin(time * 2.8);
-    vortexMat.opacity = 0.042 + pulse * 0.038;
-    holoRingMat.opacity = 0.42 + pulse * 0.32;
+    const exitDx = playerPos.x - exitCentre.x;
+    const exitDz = playerPos.z - exitCentre.z;
+    const exitNear = exitDx * exitDx + exitDz * exitDz <= 14 * 14;
+    if (exitVisuals.visible || exitNear) {
+      const pulse = 0.5 + 0.5 * Math.sin(time * 2.8);
+      if (exitVisuals.visible) {
+        vortexMat.opacity = 0.042 + pulse * 0.038;
+        holoRingMat.opacity = 0.42 + pulse * 0.32;
 
-    // Rising extraction rings loop smoothly upward from floor platform to overhead emitter canopy
-    const cycleA = (time * 0.42) % 1;
-    const cycleB = (time * 0.42 + 0.5) % 1;
-    holoRingLow.position.y = 0.22 + cycleA * 2.38;
-    holoRingLow.scale.setScalar(1.06 - cycleA * 0.24);
-    holoRingHigh.position.y = 0.22 + cycleB * 2.38;
-    holoRingHigh.scale.setScalar(1.06 - cycleB * 0.24);
+        // Rising extraction rings loop smoothly upward from floor platform to overhead emitter canopy
+        const cycleA = (time * 0.42) % 1;
+        const cycleB = (time * 0.42 + 0.5) % 1;
+        holoRingLow.position.y = 0.22 + cycleA * 2.38;
+        holoRingLow.scale.setScalar(1.06 - cycleA * 0.24);
+        holoRingHigh.position.y = 0.22 + cycleB * 2.38;
+        holoRingHigh.scale.setScalar(1.06 - cycleB * 0.24);
 
-    if (beaconCrystal) {
-      beaconCrystal.rotation.y = time * 1.15;
-      beaconCrystal.position.y = Math.sin(time * 2.4) * 0.06;
+        if (beaconCrystal) {
+          beaconCrystal.rotation.y = time * 1.15;
+          beaconCrystal.position.y = Math.sin(time * 2.4) * 0.06;
+        }
+        for (const entry of gateEmissives) {
+          entry.mat.emissiveIntensity = entry.base * (0.88 + pulse * 0.28);
+        }
+      }
+      exitLight.intensity = 4.2 + pulse * 1.6;
+      exitRimLight.intensity = 3.0 + pulse * 0.8;
+    } else {
+      exitLight.intensity = 0;
+      exitRimLight.intensity = 0;
     }
-    for (const entry of gateEmissives) {
-      entry.mat.emissiveIntensity = entry.base * (0.88 + pulse * 0.28);
-    }
-    exitLight.intensity = 4.2 + pulse * 1.6;
-    exitRimLight.intensity = 3.0 + pulse * 0.8;
   };
 
   return {
@@ -436,6 +482,9 @@ export function buildWorld(level: Level, maxAnisotropy = 16): WorldHandles {
     ceilingMaterial,
     wallCount: wallSegments.length,
     exitGroup,
+    setExitRenderVisible: (visible: boolean) => {
+      exitVisuals.visible = visible;
+    },
     updateReveal,
     dispose: () => {
       if (disposed) return;

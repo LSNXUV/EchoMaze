@@ -70,13 +70,14 @@
           <p class="hero-tagline">发出回声照亮黑暗，代价是惊动猎手。</p>
         </div>
 
-        <section class="launch-dock glass-card" aria-label="难度选择、勋章进度与开始游戏">
-          <div class="deck-head">
-            <span class="deck-title">选择关卡 · 同步解锁对应勋章</span>
-            <div id="medal-progress-summary" class="medal-progress-summary mono" aria-live="polite"></div>
+        <section class="launch-dock glass-card" aria-label="难度选择、开始游戏与通关勋章">
+          <div class="stage-section">
+            <div class="deck-head">
+              <span class="deck-title">选择难度</span>
+              <span class="deck-hint">全难度自由挑战 · 每次随机生成迷宫</span>
+            </div>
+            <div class="stage-selector" id="stage-selector" role="group" aria-label="选择游戏难度"></div>
           </div>
-
-          <div class="stage-deck medal-rack" id="medal-rack" role="group" aria-label="选择游戏难度并查看对应勋章解锁状态"></div>
 
           <div class="launch-bar">
             <div class="launch-summary">
@@ -92,6 +93,14 @@
               <span>进入迷宫</span>
               <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11m-4.5-4.5L15.5 10 11 14.5" /></svg>
             </button>
+          </div>
+
+          <div class="medal-shelf-section" aria-label="通关勋章陈列">
+            <div class="deck-head medal-shelf-head">
+              <span class="deck-title">通关勋章</span>
+              <div id="medal-progress-summary" class="medal-progress-summary mono" aria-live="polite"></div>
+            </div>
+            <div class="medal-shelf medal-rack" id="medal-rack" role="group" aria-label="查看各难度通关勋章解锁状态，点击可切换对应难度"></div>
           </div>
 
           <div class="controls-strip mono" aria-label="操作说明">

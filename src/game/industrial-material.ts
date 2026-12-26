@@ -61,6 +61,46 @@ const EARLY_DARK_CULL_PATCH = `
   }
 `;
 
+// Guard every unrolled PointLight with zero-intensity and squared-distance early-out so
+// inactive or distant pooled lights (7-9 out of 9 on most fragments) skip GGX PBR BRDF completely.
+// Mathematically identical to Three.js's default loop because getDistanceAttenuation() returns 0
+// at/beyond pointLight.distance and pointLight.color == 0 contributes 0 irradiance.
+const LIGHTS_BEGIN_PATCH = `
+  vec3 geometryPosition = - vViewPosition;
+  vec3 geometryNormal = normal;
+  vec3 geometryViewDir = ( isOrthographic ) ? vec3( 0, 0, 1 ) : normalize( vViewPosition );
+  vec3 geometryClearcoatNormal = vec3( 0.0 );
+  IncidentLight directLight;
+  #if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )
+    PointLight pointLight;
+    vec3 plVec;
+    float plMaxD;
+    #pragma unroll_loop_start
+    for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+      pointLight = pointLights[ i ];
+      if ( pointLight.color != vec3( 0.0 ) ) {
+        plVec = pointLight.position - geometryPosition;
+        plMaxD = pointLight.distance;
+        if ( plMaxD <= 0.0 || dot( plVec, plVec ) < plMaxD * plMaxD ) {
+          getPointLightInfo( pointLight, geometryPosition, directLight );
+          if ( directLight.visible ) {
+            RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+          }
+        }
+      }
+    }
+    #pragma unroll_loop_end
+  #endif
+  #if defined( RE_IndirectDiffuse )
+    vec3 iblIrradiance = vec3( 0.0 );
+    vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );
+  #endif
+  #if defined( RE_IndirectSpecular )
+    vec3 radiance = vec3( 0.0 );
+    vec3 clearcoatRadiance = vec3( 0.0 );
+  #endif
+`;
+
 const SURFACE_PATCH = `
   diffuseColor *= sampleIndustrialAtlas(map, indDx, indDy);
   float macroVar = macroBreakup(vIndustrialPosition);
@@ -162,12 +202,13 @@ export function createIndustrialMaterial(
       .replace('#include <map_fragment>', SURFACE_PATCH)
       .replace('#include <roughnessmap_fragment>', ROUGHNESS_PATCH)
       .replace('#include <normal_fragment_maps>', NORMAL_PATCH)
+      .replace('#include <lights_fragment_begin>', LIGHTS_BEGIN_PATCH)
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + LIGHTING_PATCH)
       .replace(
         '#include <opaque_fragment>',
         'outgoingLight *= indVisibility;\n#include <opaque_fragment>',
       );
   };
-  material.customProgramCacheKey = () => 'echo-industrial-atlas-v4';
+  material.customProgramCacheKey = () => 'echo-industrial-atlas-v6';
   return material;
 }

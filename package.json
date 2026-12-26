@@ -5,12 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "dev:cf": "npm run build && npx wrangler pages dev dist --d1 DB=00000000-0000-0000-0000-000000000000 --compatibility-date=2026-01-01 --ip 127.0.0.1 --port 8788",
-    "build": "npm run typecheck && vite build --base=/",
+    "dev:cf": "pnpm run build && pnpm exec wrangler pages dev dist --d1 DB=00000000-0000-0000-0000-000000000000 --compatibility-date=2026-01-01 --ip 127.0.0.1 --port 8788",
+    "build": "pnpm run typecheck && vite build --base=/",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.functions.json --noEmit",
     "preview": "vite preview --host 127.0.0.1",
-    "db:migrate:local": "npx wrangler d1 migrations apply echomaze_db --local -c wrangler.local.toml",
-    "db:migrate:remote": "npx wrangler d1 migrations apply echomaze_db --remote"
+    "db:migrate:local": "pnpm exec wrangler d1 migrations apply echomaze_db --local -c wrangler.local.toml",
+    "db:migrate:remote": "pnpm exec wrangler d1 migrations apply echomaze_db --remote"
   },
   "dependencies": {
     "three": "0.184.0"

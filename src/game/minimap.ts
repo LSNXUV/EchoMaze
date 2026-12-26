@@ -49,6 +49,13 @@ export function projectMapMarker(
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
   private level: Level | null = null;
+  // Cached layout dimensions avoid per-frame clientWidth/clientHeight reads (Forced Synchronous Layout).
+  private cachedWidth = 208;
+  private cachedHeight = 208;
+  private cachedFrameSize = 0;
+  private layoutDirty = true;
+  private readonly resizeObserver: ResizeObserver | null = null;
+  private readonly onWindowResize: () => void;
   // Preallocated per-opacity coordinate buckets eliminate ~300-500 Canvas2D stroke() calls/frame.
   private readonly wallBuckets: number[][] = Array.from({ length: WALL_BUCKETS }, () => []);
   lastDraw = {
@@ -65,6 +72,24 @@ export class Minimap {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Minimap requires a 2D canvas context');
     this.ctx = ctx;
+
+    this.onWindowResize = () => { this.layoutDirty = true; };
+    window.addEventListener('resize', this.onWindowResize, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => { this.layoutDirty = true; });
+      this.resizeObserver.observe(canvas);
+      if (canvas.parentElement) this.resizeObserver.observe(canvas.parentElement);
+    }
+  }
+
+  /** Mark cached CSS geometry dirty when the HUD becomes visible after being hidden. */
+  invalidateLayout(): void {
+    this.layoutDirty = true;
+  }
+
+  dispose(): void {
+    window.removeEventListener('resize', this.onWindowResize);
+    this.resizeObserver?.disconnect();
   }
 
   setLevel(level: Level): void { this.level = level; }
@@ -300,11 +325,24 @@ export class Minimap {
     if (!level) return;
     const { ctx, canvas } = this;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const width = canvas.clientWidth || 208;
-    const height = canvas.clientHeight || 208;
-    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
+    if (this.layoutDirty) {
+      const cw = canvas.clientWidth;
+      const ch = canvas.clientHeight;
+      if (cw > 0 && ch > 0) {
+        this.cachedWidth = cw;
+        this.cachedHeight = ch;
+        const parent = canvas.parentElement;
+        this.cachedFrameSize = parent ? Math.min(parent.clientWidth, parent.clientHeight) : 0;
+        this.layoutDirty = false;
+      }
+    }
+    const width = this.cachedWidth;
+    const height = this.cachedHeight;
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
@@ -312,8 +350,7 @@ export class Minimap {
     const cx = width / 2;
     const cy = height / 2;
     const half = Math.min(width, height) / 2;
-    const parent = canvas.parentElement;
-    const frameSize = parent ? Math.min(parent.clientWidth, parent.clientHeight) : 0;
+    const frameSize = this.cachedFrameSize;
     const hasBleed = frameSize > 0 && frameSize < Math.min(width, height) - 2;
     // The entire circular minimap itself represents the maximum display range.
     const radarRadius = hasBleed ? Math.max(24, frameSize / 2) : Math.max(24, half - 1);
@@ -352,29 +389,33 @@ export class Minimap {
     ctx.lineWidth = 1.6;
     ctx.lineCap = 'round';
     const cullRange = viewRange + 2;
+    const cullRangeSq = cullRange * cullRange;
     const buckets = this.wallBuckets;
     for (let b = 0; b < WALL_BUCKETS; b += 1) buckets[b].length = 0;
 
     for (const seg of level.wallSegments) {
-      const count = Math.ceil((seg.end - seg.start) / 0.45);
+      const span = seg.end - seg.start;
+      const count = Math.ceil(span / 0.45);
       // Fast segment-level AABB cull skips distant wall segments entirely while keeping exact counts.
-      const along = seg.axis === 'x' ? px : pz;
-      const normal = seg.axis === 'x' ? pz : px;
+      const isX = seg.axis === 'x';
+      const along = isX ? px : pz;
+      const normal = isX ? pz : px;
       const da = Math.max(seg.start - along, 0, along - seg.end);
-      const dn = Math.abs(normal - seg.fixed);
-      if (Math.hypot(da, dn) > cullRange) {
+      const dn = normal - seg.fixed;
+      if (da * da + dn * dn > cullRangeSq) {
         totalFragments += count;
         continue;
       }
-      const span = seg.end - seg.start;
-      const isX = seg.axis === 'x';
+      const step = span / count;
       for (let i = 0; i < count; i += 1) {
-        const a = seg.start + (span * i) / count;
-        const b = seg.start + (span * (i + 1)) / count;
-        const x = isX ? (a + b) * 0.5 : seg.fixed;
-        const z = isX ? seg.fixed : (a + b) * 0.5;
+        const a = seg.start + step * i;
+        const b = a + step;
+        const x = isX ? a + step * 0.5 : seg.fixed;
+        const z = isX ? seg.fixed : a + step * 0.5;
         totalFragments += 1;
-        if (Math.hypot(x - px, z - pz) > cullRange) continue;
+        const fdx = x - px;
+        const fdz = z - pz;
+        if (fdx * fdx + fdz * fdz > cullRangeSq) continue;
         const light = visibilityAt(x, z, px, pz, reveal);
         if (light <= 0.01) continue;
         visibleFragments += 1;

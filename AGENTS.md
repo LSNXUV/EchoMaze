@@ -45,7 +45,7 @@ v0.6.0。单页应用入口 `index.html`，无扩展名路由：
 
 ## 验证原则
 
-- QA 禁止向生产写测试分数或修改难度。使用 `?test=1&noleaderboard=1`、本地 D1（`npm run dev:cf`）或已登录只读模式。
+- QA 禁止向生产写测试分数或修改难度。使用 `?test=1&noleaderboard=1`、本地 D1（`pnpm run dev:cf`）或已登录只读模式。
 - 原站存在真实玩家并发操作：比对基线行的字段和时间戳，不要求整库永远行数相等，不删除他人的合法新增成绩。
 - 软件渲染不作 FPS 结论；客户端成绩非权威反作弊。
 - 自动频谱、截图与像素检查不能冒充真人主观听感或真实硬件性能结论。
@@ -53,9 +53,9 @@ v0.6.0。单页应用入口 `index.html`，无扩展名路由：
 ## 构建
 
 ```bash
-npm install
-npm run build
-npm run dev
-npm run db:migrate:local
-npm run dev:cf
+pnpm install
+pnpm run build
+pnpm run dev
+pnpm run db:migrate:local
+pnpm run dev:cf
 ```

@@ -122,6 +122,8 @@ export class ItemPickup {
   private time: number;
   private disposed = false;
   private collecting = false;
+  private vanished = false;
+  private renderVisible = true;
   private collectElapsed = 0;
   private collectStartY = 0;
   private collectOnDone: (() => void) | null = null;
@@ -215,9 +217,16 @@ export class ItemPickup {
     }
   }
 
+  /** Toggle visual mesh visibility when frustum/wall-occluded without dropping nearby corner light spill. */
+  setRenderVisible(visible: boolean): void {
+    if (this.renderVisible === visible) return;
+    this.renderVisible = visible;
+    this.visualsRoot.visible = visible && !this.vanished;
+  }
+
   /** Desired pooled PointLight intensity (0 once collected & vanished). */
   get activeLightIntensity(): number {
-    if (this.disposed || !this.group.visible || !this.visualsRoot.visible) return 0;
+    if (this.disposed || !this.group.visible || this.vanished) return 0;
     return this.lightIntensity;
   }
 
@@ -304,6 +313,14 @@ export class ItemPickup {
     if (this.collected) return;
     this.time += delta;
 
+    // Update light shimmer cheaply, but skip mesh transforms & material writes when occluded.
+    const shimmer = 0.5 + 0.5 * Math.sin(this.time * 3.4);
+    this.lightIntensity = 3.6 + shimmer * 1.1;
+    if (!this.renderVisible || !this.group.visible) {
+      void elapsed;
+      return;
+    }
+
     // Float only the artifact cleanly above the grounded machined emitter pad
     const bob = Math.sin(this.time * 2.1) * 0.10;
     this.artifactRoot.position.y = bob;
@@ -326,12 +343,10 @@ export class ItemPickup {
       this.fallbackMesh.rotation.x += delta * 0.5;
     }
 
-    const shimmer = 0.5 + 0.5 * Math.sin(this.time * 3.4);
     for (const entry of this.emissiveMaterials) {
       entry.mat.emissiveIntensity = entry.base * (0.88 + shimmer * 0.28);
     }
     (this.floorGlow.material as THREE.MeshBasicMaterial).opacity = 0.065 + shimmer * 0.045;
-    this.lightIntensity = 3.6 + shimmer * 1.1;
     void elapsed;
   }
 
@@ -369,6 +384,7 @@ export class ItemPickup {
 
     if (k >= 1) {
       this.collecting = false;
+      this.vanished = true;
       this.visualsRoot.visible = false;
       this.lightIntensity = 0;
       const done = this.collectOnDone;
@@ -382,6 +398,8 @@ export class ItemPickup {
     if (this.collected) return;
     this.collected = true;
     this.collecting = true;
+    this.vanished = false;
+    this.visualsRoot.visible = true;
     this.collectElapsed = 0;
     this.collectStartY = this.artifactRoot.position.y;
     this.collectOnDone = onDone;
@@ -390,6 +408,8 @@ export class ItemPickup {
   reset(): void {
     this.collected = false;
     this.collecting = false;
+    this.vanished = false;
+    this.renderVisible = true;
     this.collectElapsed = 0;
     this.collectOnDone = null;
     this.visualsRoot.visible = true;

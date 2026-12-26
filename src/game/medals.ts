@@ -134,7 +134,7 @@ export function renderMedalProgressSummary(
   container.append(pips, text);
 }
 
-export function renderMedalRack(
+export function renderStageSelector(
   container: HTMLElement | null,
   state = loadMedals(),
   selectedDifficulty?: DifficultyId,
@@ -148,56 +148,105 @@ export function renderMedalRack(
     const earned = state.best[id] !== undefined;
     const selected = selectedDifficulty === id;
 
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = [
-      'stage-card',
-      'medal-badge',
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = [
+      'stage-option',
       `tier-${id}`,
-      earned ? 'is-earned' : 'is-locked',
+      earned ? 'is-cleared' : '',
       selected ? 'is-selected active' : '',
     ]
       .filter(Boolean)
       .join(' ');
-    card.dataset.difficulty = id;
-    card.dataset.medalTier = id;
-    card.dataset.sfx = 'select';
-    card.dataset.sfxStep = String(index);
-    card.setAttribute('aria-pressed', String(selected));
-    card.setAttribute(
+    btn.dataset.difficulty = id;
+    btn.dataset.sfx = 'select';
+    btn.dataset.sfxStep = String(index);
+    btn.setAttribute('aria-pressed', String(selected));
+    btn.setAttribute(
       'aria-label',
-      earned
-        ? `${config.label}，${config.cols}乘${config.rows}，勋章「${config.medal}」已解锁，${formatMedalBest(state.best[id]!)}`
-        : `${config.label}，${config.cols}乘${config.rows}，勋章「${config.medal}」未解锁`,
+      `${config.label}难度，${config.cols}乘${config.rows}迷宫，${config.hunters}名猎手${earned ? '，已通关' : ''}`,
     );
-    card.title = earned
-      ? `${config.label}（${config.cols}×${config.rows}）· 已解锁「${config.medal}」· ${formatMedalBest(state.best[id]!)}`
-      : `${config.label}（${config.cols}×${config.rows}）· 未解锁「${config.medal}」，通关该难度解锁`;
+    btn.title = `${config.label}（${config.cols}×${config.rows} · ${config.hunters} 猎手）${earned ? ' · 已通关' : ''}`;
 
     const head = document.createElement('div');
-    head.className = 'stage-card-head';
+    head.className = 'stage-option-head';
 
-    const titleGroup = document.createElement('div');
-    titleGroup.className = 'stage-title-group';
+    const titleGroup = document.createElement('span');
+    titleGroup.className = 'stage-option-title';
     const dot = document.createElement('span');
     dot.className = `diff-dot tier-${id}`;
     dot.setAttribute('aria-hidden', 'true');
-    const stageName = document.createElement('span');
-    stageName.className = 'stage-name';
-    stageName.textContent = config.label;
-    const gridMeta = document.createElement('span');
-    gridMeta.className = 'diff-meta mono';
-    gridMeta.textContent = `${config.cols}×${config.rows}`;
-    titleGroup.append(dot, stageName, gridMeta);
+    const name = document.createElement('span');
+    name.className = 'stage-option-name';
+    name.textContent = config.label;
+    titleGroup.append(dot, name);
+    head.append(titleGroup);
 
-    const statusPill = document.createElement('span');
-    statusPill.className = `unlock-pill ${earned ? 'is-earned' : 'is-locked'}`;
-    statusPill.append(createSvgIcon(earned ? 'check' : 'lock', 'unlock-pill-icon'));
-    const statusLabel = document.createElement('span');
-    statusLabel.textContent = earned ? '已解锁' : '未解锁';
-    statusPill.append(statusLabel);
+    if (earned) {
+      const cleared = document.createElement('span');
+      cleared.className = 'stage-cleared-badge';
+      cleared.title = '已通关该难度';
+      cleared.setAttribute('aria-hidden', 'true');
+      cleared.append(createSvgIcon('check', 'stage-cleared-icon'));
+      head.append(cleared);
+    }
 
-    head.append(titleGroup, statusPill);
+    const specs = document.createElement('div');
+    specs.className = 'stage-option-specs mono';
+    const grid = document.createElement('span');
+    grid.className = 'diff-meta';
+    grid.textContent = `${config.cols}×${config.rows}`;
+    const sep = document.createElement('span');
+    sep.className = 'stage-spec-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    sep.textContent = '·';
+    const hunters = document.createElement('span');
+    hunters.className = 'stage-hunter-meta';
+    hunters.textContent = `${config.hunters} 猎手`;
+    specs.append(grid, sep, hunters);
+
+    btn.append(head, specs);
+    container.append(btn);
+  });
+}
+
+export function renderMedalRack(
+  container: HTMLElement | null,
+  state = loadMedals(),
+  selectedDifficulty?: DifficultyId,
+): void {
+  if (!container) return;
+  const activeDifficulties = getActiveSettings().difficulties;
+  container.replaceChildren();
+
+  DIFFICULTY_ORDER.forEach((id, index) => {
+    const config = activeDifficulties[id];
+    const earned = state.best[id] !== undefined;
+    const linked = selectedDifficulty === id;
+
+    const slot = document.createElement('button');
+    slot.type = 'button';
+    slot.className = [
+      'medal-slot',
+      'medal-badge',
+      `tier-${id}`,
+      earned ? 'is-earned' : 'is-locked',
+      linked ? 'is-linked' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    slot.dataset.medalTier = id;
+    slot.dataset.sfx = 'select';
+    slot.dataset.sfxStep = String(index);
+    slot.setAttribute(
+      'aria-label',
+      earned
+        ? `勋章「${config.medal}」，${config.label}难度已解锁，${formatMedalBest(state.best[id]!)}，点击切换到${config.label}难度`
+        : `勋章「${config.medal}」，${config.label}难度未解锁，点击切换到${config.label}难度`,
+    );
+    slot.title = earned
+      ? `「${config.medal}」· ${config.label}已解锁（${formatMedalBest(state.best[id]!)}）· 点击切换至该难度`
+      : `「${config.medal}」· 通关${config.label}难度解锁 · 点击切换至该难度`;
 
     const artWrap = document.createElement('div');
     artWrap.className = `medal-art-wrap medal-socket ${earned ? 'is-earned' : 'is-locked'}`;
@@ -215,18 +264,25 @@ export function renderMedalRack(
 
     artWrap.append(aura, sheen, createMedalArt(id, earned), seal);
 
-    const meta = document.createElement('div');
-    meta.className = 'medal-meta';
+    const info = document.createElement('div');
+    info.className = 'medal-slot-info';
+
+    const kicker = document.createElement('span');
+    kicker.className = 'medal-tier-kicker';
+    kicker.textContent = config.label;
+
     const label = document.createElement('span');
     label.className = 'medal-label';
     label.textContent = config.medal;
+
     const progress = document.createElement('span');
     progress.className = `medal-progress${earned ? ' mono' : ''}`;
-    progress.textContent = earned ? formatMedalBest(state.best[id]!) : '通关解锁';
-    meta.append(label, progress);
+    progress.textContent = earned ? formatMedalBest(state.best[id]!) : '未解锁';
 
-    card.append(head, artWrap, meta);
-    attachCardTilt(card);
-    container.append(card);
+    info.append(kicker, label, progress);
+
+    slot.append(artWrap, info);
+    attachCardTilt(slot);
+    container.append(slot);
   });
 }

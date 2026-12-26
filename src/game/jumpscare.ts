@@ -34,6 +34,25 @@ export class JumpscareSequence {
   private saved: SavedTransform | null = null;
   private elapsed = 0;
 
+  /** Pre-compile skinned hunter shaders against jumpscare lighting so first scare has 0ms compile hitch. */
+  precompile(renderer: THREE.WebGLRenderer, sampleObject: THREE.Object3D): void {
+    if (this.active) return;
+    const prevParent = sampleObject.parent;
+    const prevPos = sampleObject.position.clone();
+    const prevQuat = sampleObject.quaternion.clone();
+    const prevScale = sampleObject.scale.clone();
+    const prevVisible = sampleObject.visible;
+    sampleObject.visible = true;
+    this.rig.add(sampleObject);
+    renderer.compile(this.scene, this.camera);
+    if (prevParent) prevParent.add(sampleObject);
+    else sampleObject.removeFromParent();
+    sampleObject.position.copy(prevPos);
+    sampleObject.quaternion.copy(prevQuat);
+    sampleObject.scale.copy(prevScale);
+    sampleObject.visible = prevVisible;
+  }
+
   constructor() {
     this.scene.background = new THREE.Color('#030303');
     this.scene.add(this.rig);

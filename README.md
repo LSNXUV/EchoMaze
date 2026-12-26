@@ -61,12 +61,12 @@
 ### 1. 创建 D1 数据库并执行建表迁移
 
 1. 登录 Cloudflare Dashboard → **Storage & Databases → D1 SQL Database → Create**，新建数据库（例如 `echomaze_db`）。
-2. 在数据库页面打开 **Console**，直接粘贴并执行 [`migrations/0001_init.sql`](./migrations/0001_init.sql) 中的全部 SQL（或本地执行 `npx wrangler d1 execute echomaze_db --remote --file=./migrations/0001_init.sql`）。
+2. 在数据库页面打开 **Console**，直接粘贴并执行 [`migrations/0001_init.sql`](./migrations/0001_init.sql) 中的全部 SQL（或本地执行 `pnpm exec wrangler d1 execute echomaze_db --remote --file=./migrations/0001_init.sql`）。
    > 首次访问 `/api/settings` 时会自动初始化 `game_settings` 的 `active` 默认配置行，无需额外手动 seed。
 
 ### 2. 在 Cloudflare Pages 绑定 D1 与环境变量
 
-1. Cloudflare Dashboard → **Workers & Pages → 选择你的 Pages 项目**（构建命令 `npm run build`，输出目录 `dist`）。
+1. Cloudflare Dashboard → **Workers & Pages → 选择你的 Pages 项目**（构建命令 `pnpm run build`，输出目录 `dist`）。
 2. **Settings → Bindings → Add → D1 database**：
    - Variable name 填写 `DB`（必须为 `DB`）
    - 选择刚创建的 `echomaze_db`（Production 与 Preview 环境均绑定）。
@@ -111,27 +111,27 @@ Google OAuth 验证时提交以下公开链接（无需登录即可访问）：
 ## 本地开发与联调
 
 ```bash
-npm install
-npm run build
+pnpm install
+pnpm run build
 ```
 
 - **纯前端开发（离线模式，热更新）**：
   ```bash
-  npm run dev
+  pnpm run dev
   ```
 - **完整本地全栈（Pages Functions + 本地模拟 D1）**：
   1. 复制 `.dev.vars.example` 为 `.dev.vars` 并填入测试用 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ADMIN_EMAILS`。
   2. 初始化本地 D1 表结构：
      ```bash
-     npm run db:migrate:local
+     pnpm run db:migrate:local
      ```
   3. 启动本地 Cloudflare Pages 服务（默认 `http://127.0.0.1:8788`）：
      ```bash
-     npm run dev:cf
+     pnpm run dev:cf
      ```
   4. 如需在 Vite 热更新下代理 `/api/*` 到本地 Wrangler，可另开终端运行：
      ```bash
-     CF_API_ORIGIN=http://127.0.0.1:8788 npm run dev
+     CF_API_ORIGIN=http://127.0.0.1:8788 pnpm run dev
      ```
 
 ## 保留边界

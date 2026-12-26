@@ -37,9 +37,11 @@ export class AmbientSonarBackdrop {
   private pointerY = 0.42;
   private readonly onResize: () => void;
   private readonly onPointerMove: (e: PointerEvent) => void;
+  private readonly onVisibilityChange: () => void;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d');
+    this.canvas.classList.add('is-paused');
 
     this.onResize = () => this.resize();
     window.addEventListener('resize', this.onResize, { passive: true });
@@ -52,6 +54,20 @@ export class AmbientSonarBackdrop {
       document.documentElement.style.setProperty('--pointer-y', `${(this.pointerY * 100).toFixed(1)}%`);
     };
     window.addEventListener('pointermove', this.onPointerMove, { passive: true });
+
+    this.onVisibilityChange = () => {
+      if (!this.active) return;
+      if (document.hidden) {
+        if (this.rafId) {
+          cancelAnimationFrame(this.rafId);
+          this.rafId = 0;
+        }
+      } else if (!this.rafId) {
+        this.lastTs = performance.now();
+        this.rafId = requestAnimationFrame(this.frame);
+      }
+    };
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
 
     this.resize();
     this.seedMotes();
@@ -106,7 +122,7 @@ export class AmbientSonarBackdrop {
       this.resize();
       this.lastTs = performance.now();
       this.emitWave(this.width * 0.5, this.height * 0.34, false);
-      this.rafId = requestAnimationFrame(this.frame);
+      if (!document.hidden) this.rafId = requestAnimationFrame(this.frame);
     } else if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
@@ -134,13 +150,23 @@ export class AmbientSonarBackdrop {
     ctx.stroke();
 
     // Subtle sonar cross-ticks near pointer or active wavefronts
+    const pointerR2 = 230 * 230;
     for (let c = 0; c <= cols; c += 1) {
       const gx = c * spacing + spacing * 0.5;
       for (let r = 0; r <= rows; r += 1) {
         const gy = r * spacing + spacing * 0.5;
-        let energy = Math.max(0, 1 - Math.hypot(gx - px, gy - py) / 230) * 0.35;
+        const pdx = gx - px;
+        const pdy = gy - py;
+        const pd2 = pdx * pdx + pdy * pdy;
+        let energy = pd2 < pointerR2 ? (1 - Math.sqrt(pd2) / 230) * 0.35 : 0;
         for (const w of this.waves) {
-          const band = Math.abs(Math.hypot(gx - w.x, gy - w.y) - w.radius);
+          const wdx = gx - w.x;
+          const wdy = gy - w.y;
+          const minR = Math.max(0, w.radius - 48);
+          const maxR = w.radius + 48;
+          const wd2 = wdx * wdx + wdy * wdy;
+          if (wd2 < minR * minR || wd2 > maxR * maxR) continue;
+          const band = Math.abs(Math.sqrt(wd2) - w.radius);
           if (band < 48) {
             const crest = (1 - band / 48) * w.alpha * (1 - w.radius / w.maxRadius);
             energy = Math.max(energy, crest * 2.2);
@@ -155,7 +181,10 @@ export class AmbientSonarBackdrop {
   }
 
   private frame = (ts: number): void => {
-    if (!this.active) return;
+    if (!this.active || document.hidden) {
+      this.rafId = 0;
+      return;
+    }
     const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
     this.lastTs = ts;
     const timeSec = ts / 1000;
@@ -238,5 +267,6 @@ export class AmbientSonarBackdrop {
     this.setActive(false);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('pointermove', this.onPointerMove);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
   }
 }

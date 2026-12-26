@@ -36,12 +36,13 @@ import { Leaderboard } from './leaderboard';
 import { Minimap } from './minimap';
 import { exitNavigation } from './exit-navigation';
 import { JumpscareSequence } from './jumpscare';
-import { segmentHitsWall } from './walls';
+import { segmentHitsWall, type WallSegment } from './walls';
 import { renderVictoryMedal } from '../ui/medal-art';
 import {
   loadMedals,
   renderMedalProgressSummary,
   renderMedalRack,
+  renderStageSelector,
   saveMedal,
   setMedalPlayer,
   replaceCloudMedals,
@@ -69,6 +70,10 @@ export class EchoMazeGame {
   private readonly camera = new THREE.PerspectiveCamera(72, 1, 0.1, 90);
   private readonly renderer: THREE.WebGLRenderer;
   private readonly envRenderTarget: THREE.WebGLRenderTarget;
+  private viewportWidth = 0;
+  private viewportHeight = 0;
+  private viewportDirty = true;
+  private disposed = false;
 
   private level!: Level;
   private world!: WorldHandles;
@@ -339,6 +344,7 @@ export class EchoMazeGame {
     if (!this.testMode) {
       void this.refreshMenuBoard();
     }
+    this.resize(true);
     this.render();
 
     const startBtn = document.getElementById('start-game');
@@ -375,16 +381,19 @@ export class EchoMazeGame {
       this.nextLevel();
     });
 
+    const stageSelector = document.getElementById('stage-selector');
     const medalRack = document.getElementById('medal-rack');
-    medalRack?.addEventListener('click', (event) => {
-      const card = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-difficulty], [data-medal-tier]') : null;
-      const tier = (card?.dataset.difficulty ?? card?.dataset.medalTier) as DifficultyId | undefined;
+    const selectTier = (tier: DifficultyId | undefined) => {
       if (!tier || !DIFFICULTY_ORDER.includes(tier)) return;
       this.difficulty = tier;
       this.renderDifficultySelection();
       void this.audio.start();
+    };
+    stageSelector?.addEventListener('click', (event) => {
+      const btn = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-difficulty]') : null;
+      selectTier(btn?.dataset.difficulty as DifficultyId | undefined);
     });
-    medalRack?.addEventListener('keydown', (event) => {
+    stageSelector?.addEventListener('keydown', (event) => {
       const idx = DIFFICULTY_ORDER.indexOf(this.difficulty);
       let nextIdx = -1;
       if (event.key === 'ArrowRight') nextIdx = (idx + 1) % DIFFICULTY_ORDER.length;
@@ -395,9 +404,13 @@ export class EchoMazeGame {
       event.preventDefault();
       this.difficulty = DIFFICULTY_ORDER[nextIdx];
       this.renderDifficultySelection();
-      medalRack.querySelector<HTMLElement>(`[data-difficulty="${this.difficulty}"]`)?.focus();
+      stageSelector.querySelector<HTMLElement>(`[data-difficulty="${this.difficulty}"]`)?.focus();
       void this.audio.start();
       uiAudio.play('select', nextIdx);
+    });
+    medalRack?.addEventListener('click', (event) => {
+      const slot = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-medal-tier]') : null;
+      selectTier(slot?.dataset.medalTier as DifficultyId | undefined);
     });
     this.renderDifficultySelection();
   }
@@ -412,6 +425,7 @@ export class EchoMazeGame {
 
   private syncMedalDeck(state: MedalsState): void {
     this.currentMedalsState = state;
+    renderStageSelector(document.getElementById('stage-selector'), state, this.difficulty);
     renderMedalRack(document.getElementById('medal-rack'), state, this.difficulty);
     renderMedalProgressSummary(document.getElementById('medal-progress-summary'), state);
     this.renderStageBrief();
@@ -450,8 +464,8 @@ export class EchoMazeGame {
 
   private renderDifficultySelection(): void {
     const activeDifficulties = getActiveSettings().difficulties;
-    document.querySelectorAll<HTMLElement>('[data-difficulty], [data-medal-tier]').forEach((element) => {
-      const tier = (element.dataset.difficulty ?? element.dataset.medalTier) as DifficultyId | undefined;
+    document.querySelectorAll<HTMLElement>('[data-difficulty]').forEach((element) => {
+      const tier = element.dataset.difficulty as DifficultyId | undefined;
       const selected = tier === this.difficulty;
       element.classList.toggle('active', selected);
       element.classList.toggle('is-selected', selected);
@@ -459,7 +473,14 @@ export class EchoMazeGame {
       if (tier && activeDifficulties[tier]) {
         const meta = element.querySelector<HTMLElement>('.diff-meta');
         if (meta) meta.textContent = `${activeDifficulties[tier].cols}×${activeDifficulties[tier].rows}`;
+        const hunters = element.querySelector<HTMLElement>('.stage-hunter-meta');
+        if (hunters) hunters.textContent = `${activeDifficulties[tier].hunters} 猎手`;
       }
+    });
+    document.querySelectorAll<HTMLElement>('[data-medal-tier]').forEach((element) => {
+      const tier = element.dataset.medalTier as DifficultyId | undefined;
+      const linked = tier === this.difficulty;
+      element.classList.toggle('is-linked', linked);
     });
     this.renderStageBrief();
     renderPersonalSummary(
@@ -538,7 +559,17 @@ export class EchoMazeGame {
 
     const onBlur = () => { this.clearInput(); this.pauseGame(); };
     const onFocus = () => { if (this.routeActive && !this.testMode && this.state === 'menu') void this.refreshMenuBoard(); };
-    const onVisibility = () => { if (this.routeActive && !document.hidden && !this.testMode && this.state === 'menu') void this.refreshMenuBoard(); };
+    const onVisibility = () => {
+      this.syncLoopState();
+      if (this.routeActive && !document.hidden && !this.testMode && this.state === 'menu') void this.refreshMenuBoard();
+    };
+    const onViewportResize = () => {
+      this.viewportDirty = true;
+      if (this.routeActive && !this.rafId && this.world) {
+        this.resize(true);
+        this.render();
+      }
+    };
 
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('keyup', onKeyUp);
@@ -547,7 +578,13 @@ export class EchoMazeGame {
     document.addEventListener('pointerlockchange', onPointerLockChange);
     window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
+    window.addEventListener('resize', onViewportResize, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
+    let canvasObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      canvasObserver = new ResizeObserver(onViewportResize);
+      canvasObserver.observe(canvas);
+    }
 
     this.cleanups.push(() => {
       document.removeEventListener('keydown', onKeyDown);
@@ -557,7 +594,9 @@ export class EchoMazeGame {
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('resize', onViewportResize);
       document.removeEventListener('visibilitychange', onVisibility);
+      canvasObserver?.disconnect();
     });
   }
 
@@ -628,8 +667,25 @@ export class EchoMazeGame {
 
     // Pre-compile (or bind cached programs for) all new scene materials before disposing
     // the previous level so restarting/switching difficulties never recompiles shaders.
+    this.world.setExitRenderVisible(true);
+    for (const item of this.items) item.setRenderVisible(true);
     for (const hunter of this.hunters) hunter.setRenderVisible(true);
     this.renderer.compile(this.scene, this.camera);
+
+    const firstHunter = this.hunters[0];
+    if (firstHunter) {
+      if (firstHunter.modelLoaded) {
+        this.jumpscare.precompile(this.renderer, firstHunter.group);
+      } else {
+        void firstHunter.modelReady.then(() => {
+          if (this.disposed || this.hunters[0] !== firstHunter || !firstHunter.modelLoaded) return;
+          firstHunter.setRenderVisible(true);
+          this.renderer.compile(this.scene, this.camera);
+          this.jumpscare.precompile(this.renderer, firstHunter.group);
+          if (this.world) this.syncPooledLightsAndCulling();
+        });
+      }
+    }
 
     prevWorld?.dispose();
     prevHunters.forEach((h) => h.dispose());
@@ -662,22 +718,74 @@ export class EchoMazeGame {
     if (result) void result.catch(() => {});
   }
 
+  /**
+   * 5-ray horizontal visibility check against solid floor-to-ceiling maze walls.
+   * Always returns true inside 4.5m or while phasing so peeking entities never pop.
+   */
+  private isSphereUnoccluded(
+    px: number,
+    pz: number,
+    tx: number,
+    tz: number,
+    margin: number,
+    segments: WallSegment[],
+  ): boolean {
+    const dx = tx - px;
+    const dz = tz - pz;
+    const distSq = dx * dx + dz * dz;
+    if (this.player.phasing || distSq <= 4.5 * 4.5) return true;
+    if (!segmentHitsWall(px, pz, tx, tz, segments)) return true;
+    const invDist = 1 / Math.sqrt(distSq);
+    const perpX = -dz * invDist;
+    const perpZ = dx * invDist;
+    const txL = tx + perpX * margin;
+    const tzL = tz + perpZ * margin;
+    const txR = tx - perpX * margin;
+    const tzR = tz - perpZ * margin;
+    if (!segmentHitsWall(px, pz, txL, tzL, segments)) return true;
+    if (!segmentHitsWall(px, pz, txR, tzR, segments)) return true;
+    const camX = perpX * 0.45;
+    const camZ = perpZ * 0.45;
+    if (!segmentHitsWall(px + camX, pz + camZ, txL, tzL, segments)) return true;
+    if (!segmentHitsWall(px - camX, pz - camZ, txR, tzR, segments)) return true;
+    return false;
+  }
+
   private syncPooledLightsAndCulling(): void {
     const px = this.player.position.x;
     const pz = this.player.position.z;
+    const segments = this.level.wallSegments;
 
-    // 1. Bind fixed item PointLight pool to the nearest active/collecting items (max 22m reach).
+    this.camera.updateMatrixWorld();
+    this.cullProjScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.cullFrustum.setFromProjectionMatrix(this.cullProjScreen);
+
+    // 1. Frustum + wall-occlusion cull items, and bind fixed item PointLight pool to nearest active items.
     const nearItems = this.nearestItemsScratch;
     nearItems.length = 0;
-    const maxItemD2 = 22 * 22;
+    const maxVisibleItemD2 = 22 * 22;
+    const maxOccludedItemD2 = 9 * 9;
     for (let i = 0; i < this.items.length; i += 1) {
       const item = this.items[i];
-      if (item.activeLightIntensity <= 0.01) continue;
-      const dx = item.group.position.x - px;
-      const dz = item.group.position.z - pz;
+      const lightIntensity = item.activeLightIntensity;
+      if (lightIntensity <= 0.01) {
+        item.setRenderVisible(false);
+        continue;
+      }
+      const ix = item.group.position.x;
+      const iz = item.group.position.z;
+      const dx = ix - px;
+      const dz = iz - pz;
       const d2 = dx * dx + dz * dz;
-      if (d2 > maxItemD2) continue;
-      nearItems.push({ item, d2 });
+      this.cullSphere.center.set(ix, 0.96, iz);
+      this.cullSphere.radius = 1.3;
+      const inView =
+        this.cullFrustum.intersectsSphere(this.cullSphere) &&
+        this.isSphereUnoccluded(px, pz, ix, iz, 0.85, segments);
+      item.setRenderVisible(inView);
+      if (d2 <= (inView ? maxVisibleItemD2 : maxOccludedItemD2)) {
+        nearItems.push({ item, d2 });
+      }
     }
     nearItems.sort((a, b) => a.d2 - b.d2);
     for (let i = 0; i < this.itemLightPool.length; i += 1) {
@@ -692,14 +800,12 @@ export class EchoMazeGame {
       }
     }
 
-    // 2. Bind fixed hunter PointLight pool to the nearest hunters + frustum-cull off-screen rigs.
-    this.camera.updateMatrixWorld();
-    this.cullProjScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
-    this.cullFrustum.setFromProjectionMatrix(this.cullProjScreen);
-
+    // 2. Frustum + wall-occlusion cull 43.8k-tri hunter rigs and bind fixed hunter PointLight pool.
     const nearHunters = this.nearestHuntersScratch;
     nearHunters.length = 0;
-    const maxHunterD2 = 20 * 20;
+    const maxVisibleHunterD2 = 20 * 20;
+    const maxOccludedHunterD2 = 8 * 8;
+    this.cullSphere.radius = 2.25;
     for (let i = 0; i < this.hunters.length; i += 1) {
       const hunter = this.hunters[i];
       const hx = hunter.position.x;
@@ -707,13 +813,19 @@ export class EchoMazeGame {
       const dx = hx - px;
       const dz = hz - pz;
       const d2 = dx * dx + dz * dz;
-      if (d2 <= maxHunterD2) nearHunters.push({ hunter, d2 });
 
+      let inView: boolean;
       if (hunter === this.activeScareHunter) {
-        hunter.setRenderVisible(true);
+        inView = true;
       } else {
         this.cullSphere.center.set(hx, 1.0, hz);
-        hunter.setRenderVisible(this.cullFrustum.intersectsSphere(this.cullSphere));
+        inView =
+          this.cullFrustum.intersectsSphere(this.cullSphere) &&
+          this.isSphereUnoccluded(px, pz, hx, hz, 1.0, segments);
+      }
+      hunter.setRenderVisible(inView);
+      if (d2 <= (inView ? maxVisibleHunterD2 : maxOccludedHunterD2)) {
+        nearHunters.push({ hunter, d2 });
       }
     }
     nearHunters.sort((a, b) => a.d2 - b.d2);
@@ -726,11 +838,24 @@ export class EchoMazeGame {
         pair.rim.intensity = 0;
       }
     }
+
+    // 3. Frustum + wall-occlusion cull the 9.7k-tri exit gate visuals (keeping its PointLights mounted).
+    const exitPoint = cellCentre(this.level.exit.col, this.level.exit.row, this.level.cols, this.level.rows);
+    this.cullSphere.center.set(exitPoint.x, 1.5, exitPoint.z);
+    this.cullSphere.radius = 2.6;
+    const exitVisible =
+      this.cullFrustum.intersectsSphere(this.cullSphere) &&
+      this.isSphereUnoccluded(px, pz, exitPoint.x, exitPoint.z, 1.4, segments);
+    this.world.setExitRenderVisible(exitVisible);
   }
 
   private renderScene(): void {
     if (!this.world) return;
+    this.player.applyCamera(this.camera, 72);
+    this.syncPooledLightsAndCulling();
     this.world.updateReveal({ playerPos: this.player.position, echo: this.echo.state, time: this.time });
+
+    if (this.state !== 'playing') return;
 
     // Reuse scratch arrays to avoid per-frame GC allocations in minimap.draw.
     const hunters = this.minimapHunters;
@@ -767,8 +892,6 @@ export class EchoMazeGame {
       hunters,
       items,
     });
-    this.player.applyCamera(this.camera, 72);
-    this.syncPooledLightsAndCulling();
   }
 
   /** Screenshot hooks never submit scores or grant medals. */
@@ -852,6 +975,7 @@ export class EchoMazeGame {
         spawnedItems: this.level.items.length, seed: this.seed });
       this.lastResult = fixture;
       this.paintResult(fixture);
+      this.syncLoopState();
     }
     this.render();
   }
@@ -920,7 +1044,10 @@ export class EchoMazeGame {
     this.emitState();
     this.hideAllScreens();
     document.getElementById('hud')!.classList.remove('hidden');
-    this.renderScene();
+    this.minimap?.invalidateLayout();
+    this.resize(true);
+    this.render();
+    this.syncLoopState();
     // QA-state setup stays silent; an actual Start gesture unlocks audio in
     // either build mode, without awaiting asset loads or losing activation.
     if (!this.testMode || navigator.userActivation?.isActive) {
@@ -977,15 +1104,13 @@ export class EchoMazeGame {
     if (!active) {
       this.prepareForAdminNavigation();
       this.audio.setMusicEnabled(false);
-      if (this.rafId) {
-        cancelAnimationFrame(this.rafId);
-        this.rafId = 0;
-      }
+      this.syncLoopState();
       return;
     }
     this.lastTime = performance.now();
-    this.resize();
-    if (!this.rafId) this.rafId = requestAnimationFrame(this.loop);
+    this.resize(true);
+    if (!this.needsAnimationLoop()) this.render();
+    this.syncLoopState();
     if (this.state === 'menu') {
       if (!this.testMode) void this.refreshMenuBoard();
     }
@@ -1011,6 +1136,8 @@ export class EchoMazeGame {
     this.hideAllScreens();
     document.getElementById('pause-screen')!.classList.remove('hidden');
     document.exitPointerLock();
+    this.render();
+    this.syncLoopState();
   }
 
   private resumeGame(): void {
@@ -1019,6 +1146,8 @@ export class EchoMazeGame {
     this.emitState();
     this.hideAllScreens();
     document.getElementById('hud')!.classList.remove('hidden');
+    this.minimap?.invalidateLayout();
+    this.syncLoopState();
     this.requestPointerLock();
   }
 
@@ -1041,6 +1170,8 @@ export class EchoMazeGame {
       void this.refreshMenuBoard();
     }
     document.exitPointerLock();
+    this.render();
+    this.syncLoopState();
   }
 
   private nextLevel(): void {
@@ -1364,6 +1495,7 @@ export class EchoMazeGame {
       this.audio.jumpscare();
     };
     this.waitingScareModel = hunter;
+    this.syncLoopState();
     if (hunter.modelLoaded) show();
     else void hunter.modelReady.then(show);
   }
@@ -1381,6 +1513,8 @@ export class EchoMazeGame {
     document.getElementById('death-screen')!.classList.remove('hidden');
     document.getElementById('death-time')!.textContent = this.formatTime(this.runTime);
     document.getElementById('death-difficulty')!.textContent = this.level.config.label;
+    this.render();
+    this.syncLoopState();
   }
 
   update(delta: number): void {
@@ -1819,17 +1953,39 @@ export class EchoMazeGame {
     return `${m}:${s.toString().padStart(2, '0')}`;
   }
 
-  render(): void {
-    if (this.jumpscare.render(this.renderer, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight)) return;
-    this.renderScene();
-    this.renderer.render(this.scene, this.camera);
+  private publishDiagnostics(): void {
+    if (!this.testMode) return;
+    (window as unknown as Record<string, unknown>).__THREE_GAME_DIAGNOSTICS__ = {
+      ...this.debugState(),
+      renderer: {
+        calls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        geometries: this.renderer.info.memory.geometries,
+        textures: this.renderer.info.memory.textures,
+      },
+    };
   }
 
-  private resize(): void {
+  render(): void {
+    if (this.viewportDirty) this.resize();
+    if (this.jumpscare.render(this.renderer, this.viewportWidth || this.renderer.domElement.clientWidth, this.viewportHeight || this.renderer.domElement.clientHeight)) {
+      this.publishDiagnostics();
+      return;
+    }
+    this.renderScene();
+    this.renderer.render(this.scene, this.camera);
+    this.publishDiagnostics();
+  }
+
+  private resize(force = false): void {
+    if (!force && !this.viewportDirty) return;
     const canvas = this.renderer.domElement;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     if (width <= 0 || height <= 0) return;
+    this.viewportWidth = width;
+    this.viewportHeight = height;
+    this.viewportDirty = false;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
@@ -1841,10 +1997,27 @@ export class EchoMazeGame {
     }
   }
 
+  private needsAnimationLoop(): boolean {
+    return this.routeActive && !document.hidden && (this.state === 'playing' || this.state === 'jumpscare');
+  }
+
+  private syncLoopState(): void {
+    if (this.disposed) return;
+    if (this.needsAnimationLoop()) {
+      if (!this.rafId) {
+        this.lastTime = performance.now();
+        this.rafId = requestAnimationFrame(this.loop);
+      }
+    } else if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+  }
+
   private lastTime = 0;
 
   loop = (time: number): void => {
-    if (!this.routeActive) {
+    if (!this.needsAnimationLoop()) {
       this.rafId = 0;
       return;
     }
@@ -1853,26 +2026,19 @@ export class EchoMazeGame {
     this.lastTime = time;
     if (!this.screenshotPaused) this.update(delta);
     this.render();
-    if (this.testMode) {
-      (window as unknown as Record<string, unknown>).__THREE_GAME_DIAGNOSTICS__ = {
-        ...this.debugState(),
-        renderer: {
-          calls: this.renderer.info.render.calls,
-          triangles: this.renderer.info.render.triangles,
-          geometries: this.renderer.info.memory.geometries,
-          textures: this.renderer.info.memory.textures,
-        },
-      };
+    if (this.needsAnimationLoop()) {
+      this.rafId = requestAnimationFrame(this.loop);
+    } else {
+      this.rafId = 0;
     }
-    this.rafId = requestAnimationFrame(this.loop);
   };
 
   start(): void {
-    this.lastTime = performance.now();
-    this.rafId = requestAnimationFrame(this.loop);
+    this.syncLoopState();
   }
 
   dispose(): void {
+    this.disposed = true;
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
@@ -1884,6 +2050,7 @@ export class EchoMazeGame {
     this.activeScareHunter?.endJumpscare();
     this.activeScareHunter = null;
     this.jumpscare.clear();
+    this.minimap?.dispose();
     this.audio.dispose();
     this.world?.dispose();
     this.hunters.forEach((h) => h.dispose());
