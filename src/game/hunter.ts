@@ -185,21 +185,6 @@ export class Hunter {
     this.repathTimer = 0;
   }
 
-  /** Direct line-of-sight on a sprinting player overrides pulse memory. */
-  noticePlayer(playerCell: GridPoint, distance: number): void {
-    if (distance > 8) return;
-    if (this.mode === 'hunt' && this.lastKnown) {
-      this.lastKnown = { col: playerCell.col, row: playerCell.row };
-      this.memoryRemaining = this.memorySeconds;
-      return;
-    }
-    this.lastKnown = { col: playerCell.col, row: playerCell.row };
-    this.memoryRemaining = this.memorySeconds;
-    this.mode = 'hunt';
-    this.aggression = Math.min(1, this.aggression + 0.4);
-    this.repathTimer = 0;
-  }
-
   update(delta: number, playerPos: THREE.Vector3, playerCell: GridPoint): void {
     this.time += delta;
     this.itemSpeedRemaining = Math.max(0, this.itemSpeedRemaining - delta);

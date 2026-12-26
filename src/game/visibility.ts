@@ -15,10 +15,6 @@ export interface RevealState {
   memorySeconds?: number;
 }
 
-export const EMPTY_REVEAL: RevealState = {
-  originX: 0, originZ: 0, elapsed: -1, range: 0, radius: 0, active: false,
-};
-
 function smoothstep(a: number, b: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);

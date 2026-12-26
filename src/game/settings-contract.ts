@@ -115,6 +115,3 @@ export function setActiveSettings(value: unknown): GameSettings {
   activeSettings = validateSettings(value);
   return getActiveSettings();
 }
-export function medalWeightTotal(settings = activeSettings): number {
-  return DIFFICULTY_ORDER.reduce((total, id) => total + settings.medalWeights[id], 0);
-}

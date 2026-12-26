@@ -33,11 +33,6 @@ export function setAudioMuted(next: boolean): void {
   for (const listener of listeners) listener(mutedState);
 }
 
-export function toggleAudioMuted(): boolean {
-  setAudioMuted(!mutedState);
-  return mutedState;
-}
-
 export function onAudioMuteChange(listener: MuteListener): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

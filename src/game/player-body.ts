@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { CELL, type ItemKind } from './config';
-import { isBlocked, type GridPoint, type Maze } from './maze';
 import { cellCentre, worldToCell } from './level';
 import { circleHitsWall, type WallSegment } from './walls';
 
@@ -14,18 +13,6 @@ const SPRINT_EXHAUST_DELAY = 1.05;
 const ACCEL = 26;
 const FRICTION = 14;
 const MOUSE_SENS = 0.0022;
-
-export interface PlayerState {
-  position: THREE.Vector3;
-  velocity: THREE.Vector3;
-  yaw: number;
-  pitch: number;
-  sprinting: boolean;
-  phasing: boolean;
-  speedBoost: number;
-  /** Seconds of an explicit movement stun; ordinary wall contact never adds it. */
-  stun: number;
-}
 
 /**
  * First-person walker with grid-aware collision.
@@ -309,34 +296,6 @@ export class PlayerBody {
       this.position.z = THREE.MathUtils.lerp(this.position.z, centre.z, 0.6);
     }
   }
-}
-
-/** Whether a straight segment crosses a wall — used for pulse line-of-sight. */
-export function segmentClear(
-  maze: Maze,
-  from: GridPoint,
-  to: GridPoint,
-  maxSteps = 64,
-): boolean {
-  let cursor = from;
-  let guard = maxSteps;
-  while (guard > 0) {
-    guard -= 1;
-    if (cursor.col === to.col && cursor.row === to.row) return true;
-    const next: GridPoint = {
-      col: cursor.col + Math.sign(to.col - cursor.col),
-      row: cursor.row + Math.sign(to.row - cursor.row),
-    };
-    if (isBlocked(maze, cursor, next)) return false;
-    if (next.col !== cursor.col && next.row !== cursor.row) {
-      // Diagonal step: require both orthogonal legs to be open.
-      const horizontalOk = !isBlocked(maze, cursor, { col: next.col, row: cursor.row });
-      const verticalOk = !isBlocked(maze, { col: next.col, row: cursor.row }, next);
-      if (!(horizontalOk && verticalOk)) return false;
-    }
-    cursor = next;
-  }
-  return false;
 }
 
 export type { ItemKind };

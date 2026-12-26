@@ -13,7 +13,6 @@
 
   /* Layered Abyssal Obsidian Surfaces */
   --bg-void: #05070C;
-  --bg-base: #080C15;
   --bg-elevated: rgba(13, 19, 32, 0.78);
   --bg-surface: rgba(19, 28, 45, 0.72);
   --bg-surface-hover: rgba(27, 40, 62, 0.85);
@@ -23,19 +22,15 @@
   --accent: #38E8D6;
   --accent-bright: #7CF7EC;
   --accent-deep: #0FA3B1;
-  --accent-glow: rgba(56, 232, 214, 0.28);
   --accent-soft: rgba(56, 232, 214, 0.11);
   --on-accent: #041114;
 
   /* Beacon Gold & Semantic Accents */
   --amber: #F6B756;
-  --amber-soft: rgba(246, 183, 86, 0.14);
-  --amber-glow: rgba(246, 183, 86, 0.28);
   --danger: #FF5E6C;
   --danger-soft: rgba(255, 94, 108, 0.14);
   --danger-border: rgba(255, 94, 108, 0.42);
   --emerald: #5EEAD4;
-  --violet: #A78BFA;
 
   /* Tier Identity Accents */
   --tier-tutorial: #5EEAD4;
@@ -52,7 +47,6 @@
   /* Hairlines & Specular Edges */
   --border-subtle: rgba(148, 184, 218, 0.12);
   --border-default: rgba(148, 184, 218, 0.2);
-  --border-strong: rgba(203, 224, 245, 0.34);
   --border-accent: rgba(56, 232, 214, 0.48);
 
   /* Radii & Motion */
@@ -474,7 +468,7 @@ button:disabled {
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), 0 0 24px rgba(56, 232, 214, 0.14);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  color: var(--ink-strong);
+  color: var(--ink-primary);
   font-size: 13px;
   line-height: 1.45;
   text-align: center;

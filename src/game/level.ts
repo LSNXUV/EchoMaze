@@ -150,19 +150,6 @@ export function buildLevel(config: DifficultyConfig, seed: number, rng: () => nu
   };
 }
 
-export interface WorldRect {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-}
-
-export function worldExtents(cols: number, rows: number): WorldRect {
-  const halfW = (cols * CELL) / 2;
-  const halfD = (rows * CELL) / 2;
-  return { minX: -halfW, maxX: halfW, minZ: -halfD, maxZ: halfD };
-}
-
 /** Cells derived from a world position (clamped into the grid). */
 export function worldToCell(x: number, z: number, cols: number, rows: number): GridPoint {
   const col = Math.floor((x + (cols * CELL) / 2) / CELL);

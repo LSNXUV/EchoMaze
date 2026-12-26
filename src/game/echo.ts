@@ -1,4 +1,4 @@
-import { ECHO_MEMORY_SECONDS, ECHO_SPEED, echoBrightness, type RevealState } from './visibility';
+import { ECHO_MEMORY_SECONDS, ECHO_SPEED, type RevealState } from './visibility';
 
 /** Fixed-origin scan and a two-second, point-local afterimage. */
 export class EchoSystem {
@@ -49,5 +49,4 @@ export class EchoSystem {
       this.active = false; this.energy = 0;
     }
   }
-  bandBrightness(distance: number): number { return echoBrightness(distance, this.state); }
 }

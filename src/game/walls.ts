@@ -199,21 +199,3 @@ export function segmentHitsWall(
   }
   return false;
 }
-
-/** Distance from a point to the nearest wall box; positive outside. */
-export function wallDistance(x: number, z: number, segments: WallSegment[]): number {
-  const halfT = WALL_THICKNESS / 2;
-  let best = Infinity;
-  for (let i = 0; i < segments.length; i += 1) {
-    const s = segments[i];
-    const ax = s.axis === 'x' ? s.start : s.fixed - halfT;
-    const bx = s.axis === 'x' ? s.end : s.fixed + halfT;
-    const az = s.axis === 'x' ? s.fixed - halfT : s.start;
-    const bz = s.axis === 'x' ? s.fixed + halfT : s.end;
-    const cx = x < ax ? ax : x > bx ? bx : x;
-    const cz = z < az ? az : z > bz ? bz : z;
-    const d = Math.hypot(x - cx, z - cz);
-    if (d < best) best = d;
-  }
-  return best;
-}

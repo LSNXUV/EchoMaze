@@ -104,10 +104,6 @@ export function probeCloudHealth(): Promise<CloudHealth> {
   return healthPromise;
 }
 
-export async function pingCloud(): Promise<boolean> {
-  return (await probeCloudHealth()).ok;
-}
-
 /**
  * Administrator privilege is enforced server-side in Cloudflare Pages Functions.
  * Client-side checks are for honest UX only.

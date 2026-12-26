@@ -93,10 +93,6 @@ export function saveMedal(difficulty: DifficultyId, time: number): MedalsState {
   return replaceCloudMedals(state.best);
 }
 
-export function medalCount(state: MedalsState): number {
-  return DIFFICULTY_ORDER.filter((id) => state.best[id] !== undefined).length;
-}
-
 /** Delete old progress storage keys; they are never read or migrated. */
 export function clearOldMedalCaches(): void {
   try {

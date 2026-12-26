@@ -192,11 +192,3 @@ export const ITEMS: Record<ItemKind, ItemDef> = {
     duration: 4,
   },
 };
-
-/** World-space centre of a grid cell. */
-export function cellToWorld(col: number, row: number, cols: number, rows: number): { x: number; z: number } {
-  return {
-    x: (col - (cols - 1) / 2) * CELL,
-    z: (row - (rows - 1) / 2) * CELL,
-  };
-}

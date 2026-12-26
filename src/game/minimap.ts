@@ -7,7 +7,6 @@ export interface MinimapEntities {
   items: ReadonlyArray<{ x: number; z: number; kind: ItemKind }>;
 }
 
-export const EXIT_MARKER_SIZE = 16;
 /** Minimap radius shows just slightly beyond the level's maximum echo range. */
 export const MINIMAP_RANGE_MULTIPLIER = 1.08;
 /** Off-radar directional item indicators appear up to this multiple of max echo range. */
