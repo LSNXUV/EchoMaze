@@ -2,15 +2,14 @@ import * as THREE from 'three';
 
 export const JUMPSCARE_SECONDS = 1.25;
 
-/** Deterministic camera-space lunge; no flashing or full-screen shake. */
+/** Deterministic camera-space head zoom; motionless direct stare, no flashing or shake. */
 export function jumpscarePose(elapsed: number): { z: number; y: number; tilt: number } {
   const progress = THREE.MathUtils.clamp(elapsed / 0.2, 0, 1);
   const ease = 1 - (1 - progress) ** 3;
-  const settle = elapsed > 0.2 ? Math.exp(-(elapsed - 0.2) * 7) : 0;
   return {
-    z: THREE.MathUtils.lerp(-2.8, -0.96, ease),
-    y: -1.49,
-    tilt: settle * Math.sin((elapsed - 0.2) * 19) * 0.035,
+    z: THREE.MathUtils.lerp(-2.9, -0.78, ease),
+    y: -1.64,
+    tilt: 0,
   };
 }
 
@@ -29,7 +28,7 @@ interface SavedTransform {
  */
 export class JumpscareSequence {
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.05, 12);
+  private readonly camera = new THREE.PerspectiveCamera(44, 1, 0.05, 12);
   private readonly rig = new THREE.Group();
   private saved: SavedTransform | null = null;
   private elapsed = 0;
@@ -64,7 +63,7 @@ export class JumpscareSequence {
     this.scene.add(fill, key, rim);
     // Preserve the subtle local front/rim point fill previously attached to the dragon rig.
     const rigKey = new THREE.PointLight('#FFE6B3', 0.25, 5.4, 2);
-    rigKey.position.set(0, 1.52, 1.32);
+    rigKey.position.set(0, 1.66, 1.32);
     const rigRim = new THREE.PointLight('#FFD27A', 0.20, 4.0, 2);
     rigRim.position.set(0, 2.05, -0.95);
     this.rig.add(rigKey, rigRim);

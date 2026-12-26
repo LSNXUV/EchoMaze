@@ -50,8 +50,8 @@ interface EmissiveEntry {
 
 /**
  * Custom multi-material rigged Nailong (Milk Dragon) chaser with skeletal
- * AnimationMixer blending seamlessly across idle, walk, run (speed-driven)
- * and a dynamic arms-out jumpscare lunge pose.
+ * AnimationMixer blending seamlessly across idle, walk, and run (speed-driven),
+ * and freezing cleanly upright during the camera-space head-closeup jumpscare.
  */
 export class MilkDragonModel {
   readonly group = new THREE.Group();
@@ -83,6 +83,7 @@ export class MilkDragonModel {
   private readonly clonedMaterials: THREE.Material[] = [];
   private readonly emissiveEntries: EmissiveEntry[] = [];
   private readonly bones = new Map<string, THREE.Object3D>();
+  private readonly boneRestPos = new Map<string, THREE.Vector3>();
   private readonly boneRestQuat = new Map<string, THREE.Quaternion>();
 
   private smoothSpeed = 0;
@@ -140,6 +141,7 @@ export class MilkDragonModel {
     instance.traverse((object) => {
       if (object instanceof THREE.Bone || object.type === 'Bone') {
         this.bones.set(object.name, object);
+        this.boneRestPos.set(object.name, object.position.clone());
         this.boneRestQuat.set(object.name, object.quaternion.clone());
       }
       if (!(object instanceof THREE.Mesh)) return;
@@ -152,8 +154,23 @@ export class MilkDragonModel {
         this.clonedMaterials.push(cloned);
         if (cloned instanceof THREE.MeshStandardMaterial) {
           const name = cloned.name.toLowerCase();
-          if (name.includes('pupil')) {
-            // Glossy deadpan jet-black frog pupil catches crisp studio specular dot naturally
+          if (cloned.map) {
+            // Textured PBR material (v3 standing Naiwa with baked Normal + ORM + painted Albedo/Eye):
+            // Keep base color white so texture sRGB values render authentically, and drive subtle
+            // corridor self-illumination through emissiveMap so black pupils and dark mouth stay crisp.
+            cloned.color.set('#ffffff');
+            cloned.emissive.set('#ffffff');
+            cloned.emissiveMap = cloned.map;
+            if (name.includes('eye')) {
+              cloned.emissiveIntensity = 0.14;
+              cloned.roughness = 0.05;
+              cloned.metalness = 0.02;
+              cloned.envMapIntensity = 1.65;
+            } else {
+              cloned.emissiveIntensity = 0.11;
+              cloned.envMapIntensity = 0.36;
+            }
+          } else if (name.includes('pupil')) {
             cloned.color.set('#050507');
             cloned.emissive.set('#020204');
             cloned.emissiveIntensity = 0.01;
@@ -161,7 +178,6 @@ export class MilkDragonModel {
             cloned.metalness = 0.05;
             cloned.envMapIntensity = 2.0;
           } else if (name.includes('eye_green') || name.includes('eye')) {
-            // Iconic bulging mint-green frog eyeball with glassy wet luster
             cloned.color.set('#7ec86c');
             cloned.emissive.set('#4f9940');
             cloned.emissiveIntensity = 0.14;
@@ -174,8 +190,6 @@ export class MilkDragonModel {
             cloned.emissiveIntensity = 0.02;
             cloned.roughness = 0.42;
           } else {
-            // Rich warm butter-yellow/cream/olive satin shading: readable in dark corridors
-            // without washing out into pale lemon under studio IBL + headlamp lighting.
             cloned.emissive.copy(cloned.color);
             cloned.emissiveIntensity = 0.10;
             cloned.envMapIntensity = 0.24;
@@ -286,8 +300,8 @@ export class MilkDragonModel {
 
         // Scale clip playback cadence to match ground speed cleanly.
         this.idleAction.setEffectiveTimeScale(1.0);
-        this.walkAction.setEffectiveTimeScale(THREE.MathUtils.clamp(this.smoothSpeed / 2.25, 0.55, 1.85));
-        this.runAction.setEffectiveTimeScale(THREE.MathUtils.clamp(this.smoothSpeed / 3.45, 0.78, 2.05));
+        this.walkAction.setEffectiveTimeScale(THREE.MathUtils.clamp(this.smoothSpeed / 2.1, 0.60, 1.75));
+        this.runAction.setEffectiveTimeScale(THREE.MathUtils.clamp(this.smoothSpeed / 3.35, 0.80, 1.95));
 
         if (this.renderVisible) {
           this.mixer.update(clampedDelta + Math.min(0.25, this.pendingMixerDelta));
@@ -297,11 +311,11 @@ export class MilkDragonModel {
           this.pendingMixerDelta = Math.min(0.25, this.pendingMixerDelta + clampedDelta);
         }
 
-        // Subtle secondary expressiveness: lively sprint lean + waddle roll + counter-wagging tail
+        // Biomechanical waddle & forward sprint lean are authored cleanly inside the clips;
+        // add only a subtle dynamic chase lean scaled by aggression.
         if (this.modelRoot) {
-          const strideRate = runW > 0.5 ? 11.5 : 6.8;
-          this.modelRoot.rotation.z = Math.sin(time * strideRate) * (0.022 * walkW + 0.032 * runW);
-          this.modelRoot.rotation.x = runW * 0.09 + aggression * 0.03;
+          this.modelRoot.rotation.z = 0;
+          this.modelRoot.rotation.x = aggression * 0.025 * runW;
           this.modelRoot.position.y = 0;
         }
       }
@@ -329,51 +343,47 @@ export class MilkDragonModel {
     this.rimLightIntensity = frozen ? 1.5 : 0.9 + aggression * 0.45;
   }
 
+  private resetToRestPose(): void {
+    this.boneRestPos.forEach((pos, name) => {
+      const bone = this.bones.get(name);
+      if (bone) bone.position.copy(pos);
+    });
+    this.boneRestQuat.forEach((quat, name) => {
+      const bone = this.bones.get(name);
+      if (bone) bone.quaternion.copy(quat);
+    });
+    this.bones.forEach((bone) => {
+      bone.scale.set(1, 1, 1);
+    });
+    if (this.modelRoot) {
+      this.modelRoot.position.set(0, 0, 0);
+      this.modelRoot.rotation.set(0, 0, 0);
+    }
+    this.fallback.position.set(0, 0, 0);
+    this.fallback.rotation.set(0, 0, 0);
+    this.group.updateMatrixWorld(true);
+  }
+
   /**
-   * Dramatic close-up lunge pose played during the 1.25s camera-space jumpscare:
-   * arms flung wide & reaching toward the player, slight forward pounce, menacing head jitter.
+   * Stop all locomotion immediately and hold the neutral upright rest pose during the
+   * 1.25s camera-space close-up so only Naiwa's motionless head fills the frame staring straight ahead.
    */
-  animateJumpscare(elapsed: number): void {
+  animateJumpscare(_elapsed: number): void {
     this.currentGait = 'jumpscare';
-    this.setRenderVisible(true);
     if (!this.jumpscareActive) {
       this.jumpscareActive = true;
+      this.pendingMixerDelta = 0;
+      this.setRenderVisible(true);
       if (this.mixer && this.idleAction && this.walkAction && this.runAction) {
+        this.mixer.timeScale = 0;
         this.idleAction.setEffectiveWeight(0);
         this.walkAction.setEffectiveWeight(0);
         this.runAction.setEffectiveWeight(0);
-        // Reset every bone to its clean bind/rest orientation before posing the lunge.
-        this.boneRestQuat.forEach((quat, name) => {
-          const bone = this.bones.get(name);
-          if (bone) bone.quaternion.copy(quat);
-        });
       }
+      this.resetToRestPose();
+    } else {
+      this.setRenderVisible(true);
     }
-
-    const lunge = 1 - (1 - THREE.MathUtils.clamp(elapsed / 0.22, 0, 1)) ** 3;
-    const shiver = Math.sin(elapsed * 26) * 0.045 * Math.exp(-elapsed * 1.4);
-
-    if (this.modelRoot) {
-      this.modelRoot.position.set(0, 0, 0);
-      this.modelRoot.rotation.set(0.08 * lunge, 0, shiver);
-    }
-
-    // Pose upper arms raised & reaching forward toward camera + lively menacing wiggle
-    const poseBone = (name: string, rx: number, ry: number, rz: number): void => {
-      const bone = this.bones.get(name);
-      const rest = this.boneRestQuat.get(name);
-      if (!bone || !rest) return;
-      const offset = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
-      bone.quaternion.copy(rest).multiply(offset);
-    };
-
-    const wave = Math.sin(elapsed * 14) * 0.08;
-    poseBone('chest', 0, 0, 0.12 * lunge);
-    poseBone('head', shiver * 1.1, 0, -0.08 * lunge);
-    poseBone('upper_arm_L', -0.45 * lunge, 0.65 * lunge + wave, 0.72 * lunge);
-    poseBone('forearm_L', 0, 0.35 * lunge, 0.35 * lunge);
-    poseBone('upper_arm_R', 0.45 * lunge, -0.65 * lunge - wave, 0.72 * lunge);
-    poseBone('forearm_R', 0, -0.35 * lunge, 0.35 * lunge);
 
     // JumpscareSequence already provides bright directional + hemisphere + rim lights; dial down
     // local self-lights so Naiwa's glossy frog eyes and yellow pear face stay sculpted and crisp.
@@ -390,14 +400,10 @@ export class MilkDragonModel {
   endJumpscare(): void {
     if (!this.jumpscareActive) return;
     this.jumpscareActive = false;
-    if (this.modelRoot) {
-      this.modelRoot.rotation.set(0, 0, 0);
-      this.modelRoot.position.set(0, 0, 0);
+    this.resetToRestPose();
+    if (this.mixer) {
+      this.mixer.timeScale = 1;
     }
-    this.boneRestQuat.forEach((quat, name) => {
-      const bone = this.bones.get(name);
-      if (bone) bone.quaternion.copy(quat);
-    });
   }
 
   dispose(): void {

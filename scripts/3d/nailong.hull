@@ -1,0 +1,13 @@
+# Echo Maze — Hullyeah Conditioning, Feature-Preserving Decimation, UV Atlas & 1024px Normal/ORM Bake
+# Input: sf_naiwa_clean.glb (Sketchfab CC-BY-4.0 Standing Naiwa sculpt with display stand removed)
+# Output: sf_naiwa_dec.glb
+
+m = load("sf_naiwa_clean.glb")
+  | weld(eps=1e-4)
+  | repair_non_manifold()
+  | fix_normals()
+  | decimate(tris=18000)
+  | uv_pack(angle=32, margin=0.012)
+  | bake_maps(res=1024, samples=24, ao="sdf")
+  | assert watertight
+  | assert grounded
